@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.9.2">
+<link rel="stylesheet" href="app.css?v=2.9.3">
 </head>
 <body>
 
@@ -71,6 +71,7 @@
         <div class="head-actions">
             <button class="btn danger ghost" id="btnVoidOrder" type="button">إلغاء الطلب</button>
         </div>
+        <button class="btn ghost" id="btnOrderReceipt" type="button">طباعة الطلب</button>
     </div>
 
     <div class="order-layout">
@@ -106,6 +107,7 @@
         <button class="btn ghost" id="btnReportBack" type="button">← رجوع</button>
         <h1>تقرير اليوم</h1>
         <div class="head-actions">
+            <button class="btn ghost" id="btnPrintReport" type="button">طباعة التقرير</button>
             <button class="btn ghost" id="btnExportCsv" type="button">⬇️ CSV</button>
             <button class="btn ghost" id="btnExportJson" type="button">⬇️ JSON</button>
         </div>
@@ -277,6 +279,12 @@
                 <button class="btn" id="btnConnectPrinter" type="button">🔌 توصيل الطابعة الحرارية (USB)</button>
                 <button class="btn ghost" id="btnTestPrint" type="button">🧪 طباعة صفحة تجربة</button>
             </div>
+            <details class="receipt-settings"><summary>بيانات تذييل الفاتورة</summary>
+                <label>رقم الهاتف على الفاتورة <input id="receiptPhone" type="tel" maxlength="32" dir="ltr"></label>
+                <label>إنستجرام <input id="receiptInstagram" type="text" maxlength="100" dir="ltr"></label>
+                <label>فيسبوك <input id="receiptFacebook" type="text" maxlength="100" dir="ltr"></label>
+                <button type="button" class="btn" id="btnSaveReceiptProfile">حفظ بيانات الفاتورة</button>
+            </details>
             <p class="muted" id="printerStatus">الطابعة: غير متوصلة</p>
             <p class="muted">الطباعة الحرارية مباشرة على الطابعة (ESC/POS). لو الطابعة مش متوصلة، الفاتورة بتتسجل عادي ويمكن طبعها بعدين من التقرير.</p>
         </div>
@@ -352,10 +360,14 @@
 <!-- ============ مودال الفاتورة ============ -->
 <div class="modal" id="receiptModal" hidden>
     <div class="modal-card receipt-card">
+        <div class="receipt-controls">
+            <label>لغة الفاتورة <select id="receiptLanguage"><option value="ar">العربية</option><option value="en">English</option></select></label>
+            <label>الورق <select id="receiptPaper"><option value="80">٨٠ مم</option><option value="58">٥٨ مم</option><option value="a4">A4 / PDF</option></select></label>
+        </div>
         <div id="receiptPrint" class="receipt"></div>
         <div class="modal-actions">
-            <button class="btn" id="btnThermalPrint" type="button">🖨️ طباعة حرارية</button>
-            <button class="btn ghost" id="btnPrintReceipt" type="button">طباعة من المتصفح</button>
+            <button class="btn" id="btnThermalPrint" type="button">طباعة USB (التصميم الحالي)</button>
+            <button class="btn ghost" id="btnPrintReceipt" type="button">طباعة / حفظ PDF</button>
             <button class="btn ghost" id="btnRefund" type="button" hidden>↩️ استرداد</button>
             <button class="btn" id="btnCloseReceipt" type="button">رجوع للطاولات</button>
         </div>
@@ -452,15 +464,18 @@
 </div>
 
 <div id="toast" class="toast" hidden></div>
+<div id="luccaPrintStage" class="lucca-print-stage" aria-hidden="true"></div>
 
-<script src="menu.js?v=2.9.2"></script>
-<script src="db.js?v=2.9.2"></script>
-<script src="auth.js?v=2.9.2"></script>
-<script src="services.js?v=2.9.2"></script>
-<script src="printer.js?v=2.9.2"></script>
-<script src="stock.js?v=2.9.2"></script>
-<script src="batman.js?v=2.9.2"></script>
-<script src="sync.js?v=2.9.2"></script>
-    <script src="app.js?v=2.9.2"></script>
+<script src="menu.js?v=2.9.3"></script>
+<script src="db.js?v=2.9.3"></script>
+<script src="auth.js?v=2.9.3"></script>
+<script src="services.js?v=2.9.3"></script>
+<script src="printer.js?v=2.9.3"></script>
+<script src="stock.js?v=2.9.3"></script>
+<script src="batman.js?v=2.9.3"></script>
+<script src="sync.js?v=2.9.3"></script>
+<script src="vendor/qrcode.js?v=2.9.3"></script>
+<script src="receipt.js?v=2.9.3"></script>
+<script src="app.js?v=2.9.3"></script>
 </body>
 </html>

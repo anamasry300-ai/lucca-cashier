@@ -467,39 +467,23 @@
     }
 
     // ================== الفاتورة ==================
-    function receiptHtml(result) {
-        const o = result.order;
-        const items = result.items || [];
-        const dt = new Date(o.settledAt || o.openedAt);
-        const time = dt.toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
-        const rows = items.map((i) => (
-            '<tr><td>' + esc(i.name) + '</td><td>' + i.qty + '</td><td>' + money(i.price * i.qty) + '</td></tr>'
-        )).join('');
-        const methodLabel = { cash: 'كاش', card: 'فيزا', transfer: 'تحويل' }[o.paymentMethod] || o.paymentMethod;
-        return '' +
-            '<h3>LUCCA</h3>' +
-            '<div class="center small">SPECIALTY COFFEE</div>' +
-            '<div class="center small">' + esc(state.cafeAddress || '') + '</div>' +
-            '<div class="center small">' + esc(state.cafePhone || '') + '</div>' +
-            '<hr>' +
-            '<div>فاتورة: ' + esc(o.orderNumber) + '</div>' +
-            '<div>' + esc(o.tableId != null ? ('طاولة ' + o.tableId) : (o.type === 'delivery' ? 'دليفري' : 'تيك أواي')) + '</div>' +
-            '<div>' + esc(time) + '</div>' +
-            '<hr>' +
-            '<table><tr><th>الصنف</th><th>كمية</th><th>مبلغ</th></tr>' + rows + '</table>' +
-            '<div class="totals">' +
-            '<div>المجموع: ' + money(o.subtotal) + '</div>' +
-            (o.discount ? '<div>خصم: ' + money(o.discount) + '</div>' : '') +
-            '<div>الإجمالي: ' + money(o.total) + '</div>' +
-            (result.settled === false
-                ? ('<div>مدفوع دلوقتي: ' + money(result.payment ? result.payment.amount : 0) + '</div>' +
-                   '<div>إجمالي المدفوع: ' + money(result.paidTotal || 0) + '</div>' +
-                   '<div class="strong">المتبقي: ' + money(result.remaining || 0) + '</div>')
-                : '') +
-            '<div>الدفع: ' + methodLabel + '</div>' +
-            (o.change ? '<div>الباقي: ' + money(o.change) + '</div>' : '') +
-            '</div>' +
-            '<hr><div class="center small">' + esc(state.cafeFooter || '') + '</div>';
+    function receiptProfile() {
+        const cfg = state.receiptProfile || {};
+        return { address: state.cafeAddress, phone: cfg.phone ?? state.cafePhone, footer: state.cafeFooter,
+            instagram: cfg.instagram, facebook: cfg.facebook };
+    }
+
+    function refreshReceipt() {
+        if (!state.lastReceipt) return;
+        $('#receiptPrint').innerHTML = window.LuccaReceipt.html(state.lastReceipt, receiptProfile(), $('#receiptLanguage').value);
+    }
+
+    async function previewOrderReceipt(id) {
+        try {
+            const [order, payments] = await Promise.all([S.order.get(id), S.order.payments(id)]);
+            if (!order || !(order.items || []).length) { toast('مفيش أصناف للطباعة', 'error'); return; }
+            showReceipt({ order, items: order.items, payments });
+        } catch (e) { toast(e.message || 'تعذر فتح معاينة الطباعة', 'error'); }
     }
 
     function esc(s) {
@@ -507,10 +491,11 @@
     }
 
     function showReceipt(result) {
-        $('#receiptPrint').innerHTML = receiptHtml(result);
+        state.lastReceipt = result;
+        refreshReceipt();
         const refundBtn = $('#btnRefund');
         if (refundBtn) {
-            const canRefund = A.isManager() && result && result.order && (result.order.paidTotal || 0) > 0;
+            const canRefund = A.isManager() && result && result.order && ['open','settled'].includes(result.order.status) && (result.order.paidTotal || 0) > 0;
             refundBtn.hidden = !canRefund;
         }
         $('#receiptModal').hidden = false;
@@ -551,15 +536,58 @@
         }
     }
 
-    async function printReceipt() {
-        try {
-            window.print();
-            if (state.lastReceipt && state.lastReceipt.order) {
-                await S.order.markPrinted(state.lastReceipt.order.id);
-            }
-        } catch (e) {
-            toast('الطباعة مش متاحة دلوقتي — الفاتورة متسجلة، تقدر تطبعها بعدين', 'error');
+    function clearPrintStage() {
+        const stage = $('#luccaPrintStage');
+        stage.replaceChildren();
+        delete stage.dataset.paper;
+        $('#luccaPageStyle')?.remove();
+        document.body.classList.remove('lucca-printing');
+    }
+
+    function preparePrint(content, paper) {
+        clearPrintStage();
+        const stage = $('#luccaPrintStage');
+        stage.dataset.paper = paper;
+        stage.appendChild(content);
+        document.body.classList.add('lucca-printing');
+        const style = document.createElement('style');
+        style.id = 'luccaPageStyle';
+        if (paper === 'a4') style.textContent = '@page { size: A4; margin: 10mm; }';
+        else {
+            const mm = Math.ceil(stage.getBoundingClientRect().height * 25.4 / 96) + 7;
+            const w = paper === '58' ? 58 : 80;
+            style.textContent = '@page { size: ' + w + 'mm ' + Math.max(55, Math.min(mm, 900)) + 'mm; margin: 3mm 0; }';
         }
+        document.head.appendChild(style);
+    }
+
+    function launchPrint(content, paper) {
+        try {
+            preparePrint(content, paper);
+            window.print();
+        } catch (e) {
+            clearPrintStage();
+            toast('تعذرت الطباعة. جرّب تاني من الفاتورة.', 'error');
+        }
+    }
+
+    function printReceipt() {
+        if (!$('#receiptPrint').firstElementChild) return;
+        launchPrint($('#receiptPrint').firstElementChild.cloneNode(true), $('#receiptPaper').value);
+    }
+
+    async function printDailyReport() {
+        try {
+            await renderReport();
+            const section = el('section', 'r-report');
+            section.dir = 'rtl';
+            section.appendChild(el('h1', null, 'LUCCA | تقرير اليوم'));
+            const report = $('#reportBody').cloneNode(true);
+            report.removeAttribute('id');
+            report.querySelectorAll('button').forEach(b => b.remove());
+            section.appendChild(report);
+            launchPrint(section, 'a4');
+        } catch (e) { toast('تعذرت طباعة التقرير: ' + e.message, 'error'); }
     }
 
     // ================== الطباعة الحرارية ==================
@@ -753,11 +781,8 @@
                     rp.type = 'button';
                     rp.title = 'إعادة طباعة';
                     rp.style.marginRight = '8px';
-                    rp.onclick = async () => {
-                        const full = await S.order.get(o.id);
-                        state.lastReceipt = { order: full, items: full.items };
-                        showReceipt(state.lastReceipt);
-                    };
+                    rp.setAttribute('aria-label', 'إعادة طباعة الفاتورة');
+                    rp.onclick = () => previewOrderReceipt(o.id);
                     right.appendChild(rp);
                 }
                 row.appendChild(right);
@@ -947,10 +972,17 @@
             state.cafeAddress = await S.settings.get('address', '');
             state.cafePhone = await S.settings.get('phone', '');
             state.cafeFooter = await S.settings.get('footer', '');
+            state.receiptProfile = await S.settings.get('receiptProfile', {});
+            const profile = receiptProfile();
+            $('#receiptPhone').value = profile.phone || '';
+            $('#receiptInstagram').value = profile.instagram || '';
+            $('#receiptFacebook').value = profile.facebook || '';
+            $('#receiptLanguage').value = document.documentElement.lang.startsWith('en') ? 'en' : 'ar';
             state.printerWidth = await S.settings.get('printerWidth', 80);
             $('#cashierName').value = await S.settings.get('cashierName', '');
             $('#syncEndpoint').value = await S.settings.get('syncEndpoint', '');
             $('#printerWidth').value = String(state.printerWidth);
+            $('#receiptPaper').value = Number(state.printerWidth) === 58 ? '58' : '80';
             $('#deviceInfo').textContent = 'معرّف الجهاز: ' + await S.settings.deviceId();
             await initPrinter();
             await renderTables();
@@ -1278,6 +1310,18 @@
         $('#btnConnectPrinter').onclick = connectPrinter;
         $('#btnTestPrint').onclick = testPrint;
         $('#btnPrintReceipt').onclick = printReceipt;
+        $('#btnPrintReport').onclick = printDailyReport;
+        $('#btnOrderReceipt').onclick = () => { if (state.order) previewOrderReceipt(state.order.id); };
+        $('#receiptLanguage').onchange = refreshReceipt;
+        window.addEventListener('afterprint', clearPrintStage);
+        $('#btnSaveReceiptProfile').onclick = async () => {
+            try {
+                const profile = { phone: $('#receiptPhone').value.trim(), instagram: $('#receiptInstagram').value.trim(), facebook: $('#receiptFacebook').value.trim() };
+                await S.settings.set('receiptProfile', profile);
+                state.receiptProfile = profile;
+                toast('تم حفظ بيانات الفاتورة', 'ok');
+            } catch (e) { toast(e.message || 'تعذر الحفظ', 'error'); }
+        };
         $('#btnRefund').onclick = openRefund;
         $('#refundCancel').onclick = () => { $('#refundModal').hidden = true; };
         $('#refundConfirm').onclick = confirmRefund;
