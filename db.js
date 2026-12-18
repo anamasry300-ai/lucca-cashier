@@ -896,6 +896,70 @@
         };
     }
 
+
+    // ---------- دعم المزامنة ----------
+    async function pendingOutbox(limit) {
+        const db = await openDb();
+        const tx = db.transaction('outbox', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('outbox').getAll());
+        return rows.filter((r) => !r.synced).sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(0, limit || 200);
+    }
+
+    async function markSynced(ids) {
+        if (!ids || !ids.length) return 0;
+        return run(['outbox'], 'readwrite', (s) => {
+            ids.forEach((id) => {
+                const rq = s.outbox.get(id);
+                rq.onsuccess = () => {
+                    const row = rq.result;
+                    if (row) { row.synced = 1; s.outbox.put(row); }
+                };
+            });
+        });
+    }
+
+    const REMOTE_STORES = { orders: 'orders', order_items: 'order_items', payments: 'payments', products: 'products', ingredients: 'ingredients', users: 'users', settings: 'settings' };
+
+    /** بيدمج تغيير جاي من السيرفر — الأحدث بيكسب، ومفيش حذف. */
+    async function applyRemote(entity, payload) {
+        const store = REMOTE_STORES[entity];
+        if (!store || !payload || !payload.id) return { applied: false, reason: 'unknown' };
+        return run([store], 'readwrite', (s) => {
+            const rq = s[store].get(payload.id);
+            return new Promise((resolve) => {
+                rq.onsuccess = () => {
+                    const cur = rq.result;
+                    const incomingAt = payload.updatedAt || payload.at || payload.settledAt || payload.openedAt || '';
+                    const curAt = cur ? (cur.updatedAt || cur.at || cur.settledAt || cur.openedAt || '') : '';
+                    if (!cur || String(incomingAt) >= String(curAt)) {
+                        s[store].put(payload);
+                        resolve({ applied: true, isNew: !cur });
+                    } else {
+                        resolve({ applied: false, reason: 'older' });
+                    }
+                };
+                rq.onerror = () => resolve({ applied: false, reason: 'error' });
+            });
+        });
+    }
+
+    /** أول مزامنة: بنحوّل كل البيانات الموجودة لطلبات رفع مرة واحدة. */
+    async function enqueueAllForMigration() {
+        const stores = ['orders', 'order_items', 'payments', 'products', 'ingredients'];
+        let count = 0;
+        for (const name of stores) {
+            const rows = await run([name], 'readonly', (s) => reqToPromise(s[name].getAll()));
+            await run([name, 'outbox'], 'readwrite', (s) => {
+                rows.forEach((r) => {
+                    if (!r || !r.id) return;
+                    s.outbox.put({ id: uid('ob'), entity: name, entityId: r.id, op: 'upsert', payload: r, at: r.updatedAt || r.openedAt || new Date().toISOString(), synced: 0 });
+                    count += 1;
+                });
+            });
+        }
+        return count;
+    }
+
     // ---------- طابور التسجيلات الصوتية (مفيش تسجيل بيضيع) ----------
     async function queueVoice(entry) {
         return run(['voice_queue'], 'readwrite', (s) => {
@@ -1160,6 +1224,10 @@
         addPayment,
         refundOrder,
         paymentsForOrder,
+        pendingOutbox,
+        markSynced,
+        applyRemote,
+        enqueueAllForMigration,
         queueVoice,
         listVoiceQueue,
         deleteVoice,

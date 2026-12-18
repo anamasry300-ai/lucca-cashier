@@ -1,0 +1,210 @@
+/**
+ * لوكا كاشير — المزامنة السحابية (Cloudflare Worker + D1)
+ * ---------------------------------------------------------------
+ * - الجهاز بيفضل شغال أوفلاين عادي. المزامنة بتحصل في الخلفية لما النت يرجع.
+ * - كل كتابة بتتسجل في outbox محلي، والمزامنة بترفعها وتفضّيها.
+ * - التوقيع HMAC لكل طلب + nonce (منع إعادة) + ختم زمني.
+ * - مفيش شاشة تحميل: كل ده في الخلفية.
+ */
+(function (global) {
+    'use strict';
+
+    const Repo = global.LuccaDB;
+    const S = global.LuccaServices;
+    const BASE = 'https://lucca-sync.lucca-academy.workers.dev';
+    const CFG_KEY = 'syncConfig';
+    let timer = null;
+    let busy = false;
+    let lastError = null;
+
+    function hex(buf) { return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join(''); }
+
+    async function hmac(secret, msg) {
+        const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+        return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(msg)));
+    }
+
+    function randHex(n) {
+        const a = new Uint8Array(n);
+        crypto.getRandomValues(a);
+        return Array.from(a).map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    async function cfg() { return (await S.settings.get(CFG_KEY, null)) || null; }
+    async function saveCfg(v) { await S.settings.set(CFG_KEY, v); }
+
+    async function call(path, body, opts) {
+        const o = opts || {};
+        const text = body ? JSON.stringify(body) : '';
+        const headers = { 'content-type': 'application/json' };
+        const c = await cfg();
+        if (c && !o.noAuth) {
+            const ts = String(Date.now());
+            const nonce = randHex(8);
+            headers['x-device'] = c.deviceId;
+            headers['x-ts'] = ts;
+            headers['x-nonce'] = nonce;
+            headers['x-sig'] = await hmac(c.deviceSecret, ts + '.' + nonce + '.' + text);
+        }
+        const res = await fetch(BASE + path, { method: body ? 'POST' : 'GET', headers: headers, body: body ? text : undefined });
+        let data = null;
+        try { data = await res.json(); } catch (e) { data = null; }
+        if (!res.ok) {
+            const err = new Error((data && (data.error || data.code)) || ('HTTP ' + res.status));
+            err.status = res.status;
+            err.code = data && data.code;
+            throw err;
+        }
+        return data;
+    }
+
+    // ---------- الإعداد ----------
+    async function setup(info) {
+        const data = await call('/setup', {
+            restaurantName: info.restaurantName,
+            username: info.username,
+            displayName: info.displayName || info.username,
+            pin: info.pin,
+            deviceName: info.deviceName || 'الجهاز الرئيسي'
+        }, { noAuth: true });
+        await saveCfg({
+            restaurantId: data.restaurantId,
+            restaurantCode: data.restaurantCode,
+            restaurantName: info.restaurantName,
+            deviceId: data.deviceId,
+            deviceSecret: data.deviceSecret,
+            lastSeq: 0,
+            lastSyncAt: null,
+            migrated: false
+        });
+        return data;
+    }
+
+    async function join(info) {
+        const data = await call('/join', {
+            restaurantCode: info.restaurantCode,
+            username: info.username,
+            pin: info.pin,
+            deviceName: info.deviceName || 'جهاز'
+        }, { noAuth: true });
+        await saveCfg({
+            restaurantId: data.restaurantId,
+            restaurantCode: info.restaurantCode.toUpperCase(),
+            restaurantName: data.restaurantName || '',
+            deviceId: data.deviceId,
+            deviceSecret: data.deviceSecret,
+            lastSeq: 0,
+            lastSyncAt: null,
+            migrated: false
+        });
+        return data;
+    }
+
+    async function login(username, pin) {
+        return call('/login', { username: username, pin: pin });
+    }
+
+    // ---------- المزامنة ----------
+    async function pushOnce() {
+        const c = await cfg();
+        if (!c) return { pushed: 0 };
+        const rows = await Repo.pendingOutbox(200);
+        if (!rows.length) return { pushed: 0 };
+        const changes = rows.map((r) => ({ entity: r.entity, entityId: r.entityId, payload: r.payload, updatedAt: r.at, op: r.op }));
+        const res = await call('/push', { changes: changes });
+        await Repo.markSynced(rows.map((r) => r.id));
+        return { pushed: rows.length, conflicts: res.conflicts || [] };
+    }
+
+    async function pullOnce() {
+        const c = await cfg();
+        if (!c) return { pulled: 0 };
+        const res = await call('/pull?since=' + (c.lastSeq || 0));
+        let applied = 0;
+        for (const ch of res.changes || []) {
+            if (ch.device_id === c.deviceId) continue; // اللي جاي مننا إحنا موجود أصلاً
+            let payload = null;
+            try { payload = JSON.parse(ch.payload); } catch (e) { continue; }
+            const r = await Repo.applyRemote(ch.entity, payload);
+            if (r && r.applied) applied += 1;
+        }
+        c.lastSeq = res.seq || c.lastSeq;
+        await saveCfg(c);
+        return { pulled: applied };
+    }
+
+    async function migrateOnce() {
+        const c = await cfg();
+        if (!c || c.migrated) return 0;
+        const n = await Repo.enqueueAllForMigration();
+        c.migrated = true;
+        await saveCfg(c);
+        return n;
+    }
+
+    async function syncNow(reason) {
+        if (busy) return { skipped: true };
+        const c = await cfg();
+        if (!c || !navigator.onLine) return { offline: true };
+        busy = true;
+        try {
+            await migrateOnce();
+            const p = await pushOnce();
+            const q = await pullOnce();
+            const c2 = await cfg();
+            c2.lastSyncAt = new Date().toISOString();
+            await saveCfg(c2);
+            lastError = null;
+            updatePill('synced', c2.lastSyncAt);
+            if (p.conflicts && p.conflicts.length && typeof global.LuccaApp !== 'undefined') {
+                global.LuccaApp.onSyncConflict && global.LuccaApp.onSyncConflict(p.conflicts);
+            }
+            return { pushed: p.pushed, pulled: q.pulled };
+        } catch (e) {
+            lastError = String(e.message || e);
+            updatePill('error', lastError);
+            return { error: lastError };
+        } finally {
+            busy = false;
+        }
+    }
+
+    function updatePill(state, detail) {
+        const pill = document.getElementById('syncPill');
+        if (!pill) return;
+        if (state === 'synced') {
+            pill.textContent = 'متزامن ✓';
+            pill.title = 'آخر مزامنة: ' + new Date(detail).toLocaleTimeString('ar-EG');
+            pill.dataset.state = 'ok';
+        } else if (state === 'error') {
+            pill.textContent = 'مزامنة معلّقة';
+            pill.title = detail || '';
+            pill.dataset.state = 'err';
+        } else if (state === 'offline') {
+            pill.textContent = 'أوفلاين';
+            pill.dataset.state = 'off';
+        }
+    }
+
+    function start() {
+        if (timer) clearInterval(timer);
+        syncNow('start');
+        timer = setInterval(() => syncNow('timer'), 20000);
+        global.addEventListener('online', () => syncNow('online'));
+    }
+
+    function stop() {
+        if (timer) clearInterval(timer);
+        timer = null;
+    }
+
+    async function devices() { return call('/devices'); }
+    async function revoke(deviceId) { return call('/devices/revoke', { deviceId: deviceId }); }
+    async function users() { return call('/users'); }
+
+    global.LuccaSync = {
+        setup, join, login, syncNow, start, stop, devices, revoke, users,
+        config: cfg, updatePill,
+        state: () => ({ busy: busy, lastError: lastError })
+    };
+})(window);

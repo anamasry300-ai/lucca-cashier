@@ -470,3 +470,14 @@ body.bm-open .bm-fab{display:none;}
   .bm-fab{display:none;}
   body.bm-open .bm-top{opacity:.4;}
 }
+
+/* ================= الأجهزة ================= */
+.devices-list{display:grid;gap:8px;margin-top:10px;}
+.device-row{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--bg-2);border-radius:12px;padding:10px 12px;}
+.device-row div{display:flex;flex-direction:column;gap:2px;}
+.device-row strong{font-size:.92rem;color:var(--ink);}
+.device-row span{font-size:.75rem;color:var(--muted);}
+.device-badge{font-size:.75rem;color:#b91c1c;background:#fee2e2;border-radius:8px;padding:2px 8px;}
+#syncPill[data-state="ok"]{background:#dcfce7;color:#166534;}
+#syncPill[data-state="err"]{background:#fee2e2;color:#b91c1c;}
+#syncPill[data-state="off"]{background:#e2e8f0;color:#475569;}

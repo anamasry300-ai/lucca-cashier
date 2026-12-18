@@ -927,6 +927,7 @@
     }
 
     async function afterLogin(user) {
+        if (window.LuccaSync) window.LuccaSync.start();
         hideAuth();
         applyRole();
         const idle = await S.settings.get('idleMinutes', A.DEFAULT_IDLE_MINUTES);
@@ -938,15 +939,52 @@
     }
 
     async function doSetup() {
-        const name = $('#setupName').value;
+        const name = ($('#setupName').value || '').trim();
+        const restName = ($('#setupRestaurant').value || '').trim();
         const pin = $('#setupPin').value;
         const pin2 = $('#setupPin2').value;
+        if (!restName) { toast('اكتب اسم الكافيه', 'error'); return; }
         if (pin !== pin2) { toast('الكودين مش زي بعض', 'error'); return; }
+        const btn = $('#btnSetup');
+        btn.disabled = true;
         try {
+            // الحساب بيترفع على السيرفر الأول — عشان يبقى معروف من أي جهاز
+            const res = await window.LuccaSync.setup({ restaurantName: restName, username: name, displayName: name, pin: pin });
             const user = await A.createFirstManager({ name: name, pin: pin });
+            await S.settings.set('restaurantName', restName);
             await afterLogin(user);
-            toast('تم إنشاء حساب المدير ✓', 'ok');
-        } catch (e) { toast(e.message || 'تعذر إنشاء الحساب', 'error'); }
+            window.LuccaSync.start();
+            toast('تم إنشاء الحساب ✓ كود المطعم: ' + res.restaurantCode, 'ok');
+        } catch (e) {
+            if (e.status === 0 || /fetch|network/i.test(String(e.message))) {
+                toast('محتاج نت لإنشاء الحساب أول مرة — جرّب لما النت يرجع', 'error');
+            } else {
+                toast(e.message || 'تعذر إنشاء الحساب', 'error');
+            }
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    async function doJoin() {
+        const code = ($('#joinCode').value || '').trim();
+        const name = ($('#joinName').value || '').trim();
+        const pin = ($('#joinPin').value || '').trim();
+        if (!code || !name || !pin) { toast('كمّل البيانات', 'error'); return; }
+        const btn = $('#btnJoin');
+        btn.disabled = true;
+        try {
+            const res = await window.LuccaSync.join({ restaurantCode: code, username: name, pin: pin, deviceName: navigator.userAgent.indexOf('Mobile') !== -1 ? 'موبايل' : 'جهاز' });
+            await A.createUser({ username: name, name: name, pin: pin, role: res.user.role || 'cashier' });
+            const user = await A.login(name, pin);
+            await afterLogin(user);
+            window.LuccaSync.start();
+            toast('اتصل بالجهاز ✓ — هتزامن مع باقي الأجهزة', 'ok');
+        } catch (e) {
+            toast(e.message || 'تعذر الانضمام', 'error');
+        } finally {
+            btn.disabled = false;
+        }
     }
 
     // ================= قفل المحاولات الفاشلة (محفوظ مش في الذاكرة) =================
@@ -1100,6 +1138,9 @@
         boot();
 
         $('#btnSetup').onclick = doSetup;
+        $('#btnJoin').onclick = doJoin;
+        $('#btnShowJoin').onclick = () => { $('#authSetup').hidden = true; $('#authJoin').hidden = false; };
+        $('#btnBackSetup').onclick = () => { $('#authJoin').hidden = true; $('#authSetup').hidden = false; };
         $('#btnLogin').onclick = doLogin;
         $('#loginPin').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
         $('#btnLogout').onclick = () => { A.logout(); state.order = null; $('#navManager').classList.remove('open'); showAuth('login', 'تم الخروج'); };
@@ -1131,7 +1172,8 @@
         $('#btnCreateUser').onclick = createUserFromForm;
         $('#btnReport').onclick = async () => { await renderReport(); showScreen('screen-report'); };
         $('#btnReportBack').onclick = () => showScreen('screen-tables');
-        $('#btnSettings').onclick = async () => { showScreen('screen-settings'); await renderStatus(); };
+        $('#btnSettings').onclick = async () => { showScreen('screen-settings'); await renderStatus(); await renderDevices(); };
+        $('#btnSyncNow').onclick = async () => { const r = await window.LuccaSync.syncNow('manual'); toast(r.error ? ('المزامنة فشلت: ' + r.error) : ('تمت المزامنة — رفع ' + (r.pushed || 0) + ' واستقبل ' + (r.pulled || 0)), r.error ? 'error' : 'ok'); await renderDevices(); };
         $('#btnSettingsBack').onclick = () => showScreen('screen-tables');
         $('#btnBackTables').onclick = async () => { await renderTables(); showScreen('screen-tables'); };
         $('#btnTakeaway').onclick = () => openType('takeaway');
@@ -1243,9 +1285,63 @@
         setInterval(refreshPills, 20000);
     });
 
-    window.LuccaApp = { state, renderTables, renderReport, openPay, confirmPay, printReceipt };
+    window.LuccaApp = {
+        onSyncConflict: (conflicts) => {
+            const c = conflicts[0];
+            if (!c) return;
+            if (state.user && state.user.role === 'manager') {
+                toast('تحذير: طاولة ' + c.tableId + ' اتفتحت من جهازين — راجعها', 'error');
+            }
+        }, state, renderTables, renderReport, openPay, confirmPay, printReceipt };
 
     // ================= باتمان =================
+
+
+    // ================= الأجهزة والمزامنة =================
+    async function renderDevices() {
+        const info = $('#syncInfo');
+        const list = $('#devicesList');
+        if (!info || !list) return;
+        const c = await window.LuccaSync.config();
+        if (!c) {
+            info.textContent = 'الجهاز مش متزامن مع سيرفر — البيانات محلية بس.';
+            list.innerHTML = '';
+            return;
+        }
+        const last = c.lastSyncAt ? new Date(c.lastSyncAt).toLocaleString('ar-EG') : 'لسه';
+        info.textContent = 'المطعم: ' + (c.restaurantName || '—') + ' • كود المطعم: ' + c.restaurantCode + ' • آخر مزامنة: ' + last;
+        try {
+            const res = await window.LuccaSync.devices();
+            list.innerHTML = '';
+            (res.devices || []).forEach((d) => {
+                const row = document.createElement('div');
+                row.className = 'device-row';
+                const nm = document.createElement('div');
+                nm.innerHTML = '<strong>' + (d.name || 'جهاز') + '</strong><span>' + (d.last_seen ? new Date(d.last_seen).toLocaleString('ar-EG') : 'لسه') + (d.id === res.current ? ' • الجهاز ده' : '') + '</span>';
+                row.appendChild(nm);
+                if (d.revoked) {
+                    const badge = document.createElement('span');
+                    badge.className = 'device-badge';
+                    badge.textContent = 'مفصول';
+                    row.appendChild(badge);
+                } else if (d.id !== res.current && state.user && state.user.role === 'manager') {
+                    const b = document.createElement('button');
+                    b.className = 'btn small ghost';
+                    b.type = 'button';
+                    b.textContent = 'فصل الجهاز';
+                    b.onclick = async () => {
+                        if (!confirm('فصل الجهاز ده؟ مش هيقدر يزامن تاني.')) return;
+                        try { await window.LuccaSync.revoke(d.id); toast('اتفصل ✓', 'ok'); await renderDevices(); }
+                        catch (e) { toast(e.message || 'تعذر الفصل', 'error'); }
+                    };
+                    row.appendChild(b);
+                }
+                list.appendChild(row);
+            });
+        } catch (e) {
+            info.textContent = 'تعذر تحميل الأجهزة: ' + (e.message || e);
+        }
+    }
 
     // ================= صفحة الحالة =================
     async function renderStatus() {
