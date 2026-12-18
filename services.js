@@ -268,6 +268,138 @@
         }
     };
 
+    // ================= المخزون والمشتريات والكوست =================
+    const UNITS = ['كجم', 'جم', 'لتر', 'مل', 'حبة', 'علبة', 'كيس'];
+
+    const InventoryService = {
+        units: UNITS,
+
+        async list() {
+            guardLogin();
+            const rows = await Repo.listIngredients();
+            return rows.map((r) => Object.assign({}, r, {
+                low: Number(r.stock || 0) <= Number(r.minStock || 0)
+            }));
+        },
+
+        async save(input) {
+            guardManager();
+            const name = String(input && input.name || '').trim();
+            if (name.length < 2) fail('اكتب اسم صحيح للمكوّن');
+            const unit = UNITS.indexOf(input.unit) !== -1 ? input.unit : 'كجم';
+            const cost = validate.money(input.cost, 'التكلفة');
+            if (cost <= 0) fail('التكلفة لازم تكون أكبر من صفر');
+            const minStock = validate.money(input.minStock || 0, 'حد التنبيه');
+            const existing = input.id ? (await Repo.listIngredients()).find((x) => x.id === input.id) : null;
+            const item = {
+                id: existing ? existing.id : ('ing-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)),
+                name: name,
+                unit: unit,
+                cost: cost,
+                lastCost: existing ? (existing.lastCost || cost) : cost,
+                stock: existing ? Number(existing.stock || 0) : 0,
+                minStock: minStock,
+                supplierId: input.supplierId || (existing && existing.supplierId) || null,
+                updatedAt: new Date().toISOString()
+            };
+            return Repo.saveIngredient(item);
+        },
+
+        async adjust(id, delta, reason) {
+            guardManager();
+            if (!id) fail('اختار مكوّن');
+            if (!delta) fail('اكتب كمية');
+            return Repo.adjustStock(id, delta, reason || 'adjust');
+        },
+
+        async lowStock() {
+            guardLogin();
+            const rows = await Repo.listIngredients();
+            return rows.filter((r) => Number(r.stock || 0) <= Number(r.minStock || 0));
+        }
+    };
+
+    const PurchaseService = {
+        async list(limit) { guardLogin(); return Repo.listPurchases(limit); },
+
+        /** تسجيل فاتورة مشتريات: بتزوّد المخزون وتحسب متوسط التكلفة. */
+        async create({ supplierId, invoiceNo, items }) {
+            guardManager();
+            const lines = (items || []).filter((l) => l && l.ingredientId && Number(l.qty) > 0);
+            if (!lines.length) fail('ضيف بند واحد على الأقل');
+            const clean = lines.map((l) => ({
+                ingredientId: l.ingredientId,
+                qty: validate.money(l.qty, 'الكمية'),
+                unitCost: validate.money(l.unitCost, 'سعر الوحدة')
+            }));
+            const total = clean.reduce((sum, l) => sum + l.qty * l.unitCost, 0);
+            return Repo.createPurchase({
+                supplierId: supplierId || null,
+                invoiceNo: String(invoiceNo || '').trim(),
+                items: clean,
+                total: Math.round(total * 100) / 100
+            });
+        }
+    };
+
+    const CostService = {
+        /** تكلفة صنف = مجموع (كمية المكوّن × تكلفة وحدته). */
+        async productCost(productId) {
+            const [recipes, ingredients] = await Promise.all([Repo.listRecipes(), Repo.listIngredients()]);
+            const recipe = recipes.find((r) => r.productId === productId);
+            if (!recipe || !(recipe.lines || []).length) return null;
+            const byId = {};
+            ingredients.forEach((i) => { byId[i.id] = i; });
+            let cost = 0;
+            const lines = recipe.lines.map((l) => {
+                const ing = byId[l.ingredientId];
+                const lineCost = ing ? Number(l.qty) * Number(ing.cost || 0) : 0;
+                cost += lineCost;
+                return { name: ing ? ing.name : '؟', qty: l.qty, unit: ing ? ing.unit : '', cost: lineCost };
+            });
+            return { productId: productId, cost: Math.round(cost * 100) / 100, lines: lines };
+        },
+
+        /** جدول الكوست لكل الأصناف: التكلفة، السعر، هامش الربح، ونسبة الكوست. */
+        async productCosts() {
+            guardManager();
+            const [products, recipes, ingredients] = await Promise.all([Repo.listProducts(), Repo.listRecipes(), Repo.listIngredients()]);
+            const byId = {};
+            ingredients.forEach((i) => { byId[i.id] = i; });
+            return products.map((p) => {
+                const recipe = recipes.find((r) => r.productId === p.id);
+                let cost = 0;
+                if (recipe) {
+                    (recipe.lines || []).forEach((l) => {
+                        const ing = byId[l.ingredientId];
+                        if (ing) cost += Number(l.qty) * Number(ing.cost || 0);
+                    });
+                }
+                const hasRecipe = Boolean(recipe && (recipe.lines || []).length);
+                const margin = p.price > 0 ? ((p.price - cost) / p.price) * 100 : 0;
+                return {
+                    id: p.id, name: p.name, price: p.price,
+                    cost: Math.round(cost * 100) / 100,
+                    hasRecipe: hasRecipe,
+                    marginPct: Math.round(margin * 10) / 10,
+                    costPct: p.price > 0 ? Math.round((cost / p.price) * 1000) / 10 : 0
+                };
+            });
+        },
+
+        async setRecipe(productId, lines) {
+            guardManager();
+            const clean = (lines || []).filter((l) => l && l.ingredientId && Number(l.qty) > 0)
+                .map((l) => ({ ingredientId: l.ingredientId, qty: validate.money(l.qty, 'الكمية') }));
+            return Repo.saveRecipe({ productId: productId, lines: clean, updatedAt: new Date().toISOString() });
+        },
+
+        async getRecipe(productId) {
+            const recipes = await Repo.listRecipes();
+            return recipes.find((r) => r.productId === productId) || null;
+        }
+    };
+
     // ================= التقارير =================
     const ReportService = {
         async today() {
@@ -314,6 +446,9 @@
         tables: TablesService,
         menu: MenuService,
         users: UsersService,
+        inventory: InventoryService,
+        purchases: PurchaseService,
+        cost: CostService,
         order: OrderService,
         report: ReportService,
         backup: BackupService,

@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.4.0">
+<link rel="stylesheet" href="app.css?v=1.5.0">
 </head>
 <body>
 
@@ -22,6 +22,7 @@
         <span class="pill" id="netPill" title="حالة الاتصال">متصل</span>
         <span class="pill" id="syncPill" title="طلبات في انتظار المزامنة">0 للمزامنة</span>
         <div class="nav-manager" id="navManager">
+            <button class="btn ghost" id="btnStock" type="button">📦 المخزون</button>
             <button class="btn ghost" id="btnMenu" type="button">🍽️ المنيو</button>
             <button class="btn ghost" id="btnReport" type="button">📊 تقرير اليوم</button>
             <button class="btn ghost" id="btnUsers" type="button">👤 المستخدمين</button>
@@ -115,6 +116,15 @@
     </div>
     <input type="search" id="menuSearch" class="search" placeholder="ابحث عن صنف…" autocomplete="off">
     <div id="menuList" class="menu-admin-list"></div>
+</section>
+
+<!-- ============ المخزون ============ -->
+<section id="screen-stock" class="screen">
+    <div class="section-head">
+        <button class="btn ghost" id="btnStockBack" type="button">← رجوع</button>
+        <h1>المخزون والمشتريات والكوست</h1>
+    </div>
+    <div id="stockBody"></div>
 </section>
 
 <!-- ============ المستخدمين ============ -->
@@ -325,11 +335,12 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="menu.js?v=1.4.0"></script>
-<script src="db.js?v=1.4.0"></script>
-<script src="auth.js?v=1.4.0"></script>
-<script src="services.js?v=1.4.0"></script>
-<script src="printer.js?v=1.4.0"></script>
-<script src="app.js?v=1.4.0"></script>
+<script src="menu.js?v=1.5.0"></script>
+<script src="db.js?v=1.5.0"></script>
+<script src="auth.js?v=1.5.0"></script>
+<script src="services.js?v=1.5.0"></script>
+<script src="printer.js?v=1.5.0"></script>
+<script src="stock.js?v=1.5.0"></script>
+<script src="app.js?v=1.5.0"></script>
 </body>
 </html>

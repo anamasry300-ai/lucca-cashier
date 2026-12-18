@@ -792,7 +792,7 @@
 
     function applyRole() {
         const isManager = A.isManager();
-        ['#btnMenu', '#btnReport', '#btnSettings', '#btnUsers'].forEach((sel) => {
+        ['#btnMenu', '#btnReport', '#btnSettings', '#btnUsers', '#btnStock'].forEach((sel) => {
             const b = $(sel);
             if (b) b.classList.toggle('role-hide', !isManager);
         });
@@ -923,6 +923,12 @@
             if (nm && nm.classList.contains('open') && !nm.contains(e.target) && e.target.id !== 'btnMore') nm.classList.remove('open');
         });
         $('#btnUsers').onclick = async () => { await renderUsers(); showScreen('screen-users'); };
+        $('#btnStock').onclick = async () => {
+            const body = $('#stockBody');
+            if (window.LuccaStock) await window.LuccaStock.render(body);
+            showScreen('screen-stock');
+        };
+        $('#btnStockBack').onclick = () => showScreen('screen-tables');
         $('#btnUsersBack').onclick = () => showScreen('screen-tables');
         $('#btnCreateUser').onclick = createUserFromForm;
         $('#btnReport').onclick = async () => { await renderReport(); showScreen('screen-report'); };

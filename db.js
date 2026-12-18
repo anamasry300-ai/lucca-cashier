@@ -13,11 +13,16 @@
     'use strict';
 
     const DB_NAME = 'lucca_cashier';
-    const DB_VERSION = 2;
+    const DB_VERSION = 3;
 
     const STORE_DEFS = [
         { name: 'settings', keyPath: 'key' },
         { name: 'users', keyPath: 'id', indexes: [['role', 'role'], ['active', 'active']] },
+        { name: 'ingredients', keyPath: 'id', indexes: [['name', 'name']] },
+        { name: 'suppliers', keyPath: 'id' },
+        { name: 'purchases', keyPath: 'id', indexes: [['day', 'day'], ['supplierId', 'supplierId']] },
+        { name: 'recipes', keyPath: 'productId' },
+        { name: 'stock_moves', keyPath: 'id', indexes: [['ingredientId', 'ingredientId'], ['day', 'day']] },
         { name: 'categories', keyPath: 'id' },
         { name: 'products', keyPath: 'id' },
         { name: 'tables', keyPath: 'id' },
@@ -561,6 +566,103 @@
         return reqToPromise(tx.objectStore('users').count());
     }
 
+    // ---------- المخزون والمشتريات والكوست ----------
+    async function listIngredients() {
+        const db = await openDb();
+        const tx = db.transaction('ingredients', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('ingredients').getAll());
+        return rows.sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+    }
+
+    async function saveIngredient(item) {
+        return run(['ingredients', 'outbox'], 'readwrite', (s) => {
+            s.ingredients.put(item);
+            s.outbox.put({ id: uid('ob'), entity: 'ingredients', entityId: item.id, op: 'upsert', payload: item, at: new Date().toISOString(), synced: 0 });
+            return item;
+        });
+    }
+
+    async function listSuppliers() {
+        const db = await openDb();
+        const tx = db.transaction('suppliers', 'readonly');
+        return reqToPromise(tx.objectStore('suppliers').getAll());
+    }
+
+    async function saveSupplier(sup) {
+        return run(['suppliers', 'outbox'], 'readwrite', (s) => {
+            s.suppliers.put(sup);
+            s.outbox.put({ id: uid('ob'), entity: 'suppliers', entityId: sup.id, op: 'upsert', payload: sup, at: new Date().toISOString(), synced: 0 });
+            return sup;
+        });
+    }
+
+    async function listPurchases(limit) {
+        const db = await openDb();
+        const tx = db.transaction('purchases', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('purchases').getAll());
+        return rows.sort((a, b) => (b.at || '').localeCompare(a.at || '')).slice(0, limit || 40);
+    }
+
+    /**
+     * تسجيل فاتورة مشتريات: بنود + زيادة المخزون + سطر مخزون لكل صنف + طابور مزامنة.
+     * كله في معاملة واحدة — لو حصل قطع، مفيش فاتورة ومفيش مخزون اتزود.
+     */
+    async function createPurchase(purchase) {
+        return run(['purchases', 'ingredients', 'stock_moves', 'outbox', 'audit'], 'readwrite', async (s) => {
+            const now = new Date();
+            const doc = Object.assign({}, purchase, {
+                id: purchase.id || uid('pur'),
+                at: now.toISOString(),
+                day: dayKey(now),
+                by: actor()
+            });
+            s.purchases.put(doc);
+            for (const line of (doc.items || [])) {
+                const ing = await reqToPromise(s.ingredients.get(line.ingredientId));
+                if (!ing) continue;
+                ing.stock = Number(ing.stock || 0) + Number(line.qty || 0);
+                // متوسط التكلفة المرجّح — أدق من آخر سعر
+                const oldValue = Number(ing.stock || 0) * Number(ing.cost || 0);
+                const newValue = Number(line.qty || 0) * Number(line.unitCost || 0);
+                const newQty = Number(ing.stock || 0);
+                ing.cost = newQty > 0 ? ((oldValue + newValue) / newQty) : Number(line.unitCost || 0);
+                ing.lastCost = Number(line.unitCost || 0);
+                s.ingredients.put(ing);
+                s.stock_moves.put({ id: uid('mv'), ingredientId: ing.id, qty: Number(line.qty || 0), type: 'purchase', ref: doc.id, at: now.toISOString(), day: dayKey(now) });
+            }
+            s.outbox.put({ id: uid('ob'), entity: 'purchases', entityId: doc.id, op: 'upsert', payload: doc, at: now.toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'purchase.create', orderId: doc.id, detail: 'total ' + doc.total, by: actor() });
+            return doc;
+        });
+    }
+
+    async function adjustStock(ingredientId, delta, reason) {
+        return run(['ingredients', 'stock_moves', 'outbox'], 'readwrite', async (s) => {
+            const ing = await reqToPromise(s.ingredients.get(ingredientId));
+            if (!ing) throw new Error('الصنف مش موجود في المخزون');
+            ing.stock = Math.max(0, Number(ing.stock || 0) + Number(delta || 0));
+            s.ingredients.put(ing);
+            const now = new Date();
+            s.stock_moves.put({ id: uid('mv'), ingredientId: ing.id, qty: Number(delta || 0), type: reason || 'adjust', at: now.toISOString(), day: dayKey(now) });
+            s.outbox.put({ id: uid('ob'), entity: 'ingredients', entityId: ing.id, op: 'upsert', payload: ing, at: now.toISOString(), synced: 0 });
+            return ing;
+        });
+    }
+
+    async function listRecipes() {
+        const db = await openDb();
+        const tx = db.transaction('recipes', 'readonly');
+        return reqToPromise(tx.objectStore('recipes').getAll());
+    }
+
+    async function saveRecipe(recipe) {
+        return run(['recipes', 'outbox'], 'readwrite', (s) => {
+            s.recipes.put(recipe);
+            s.outbox.put({ id: uid('ob'), entity: 'recipes', entityId: recipe.productId, op: 'upsert', payload: recipe, at: new Date().toISOString(), synced: 0 });
+            return recipe;
+        });
+    }
+
     // ---------- نسخة احتياطية ----------
     async function exportAll() {
         const db = await openDb();
@@ -652,6 +754,15 @@
         seedIfEmpty,
         listTables,
         listUsers,
+        listIngredients,
+        saveIngredient,
+        listSuppliers,
+        saveSupplier,
+        listPurchases,
+        createPurchase,
+        adjustStock,
+        listRecipes,
+        saveRecipe,
         productSales,
         dashboard,
         getUser,
