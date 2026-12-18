@@ -542,3 +542,5 @@ body.bm-open .bm-fab{display:none;}
   .r-report :is(.kpi,.list-row,.conflict-bar){break-inside:avoid}
   .r-report .list-card h2{break-after:avoid}
 }
+
+.stamp-part{white-space:nowrap}

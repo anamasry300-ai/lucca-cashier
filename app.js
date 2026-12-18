@@ -32,6 +32,15 @@
     const F = window.LuccaFormat;
     const money = (n) => F.money(n);
 
+    function displayStamp(value) {
+        const outer = el('bdi');
+        outer.dir = 'ltr';
+        const day = F.day(value), time = F.time(value);
+        if (day) outer.append(el('span', 'stamp-part', day));
+        if (time) outer.append(day ? ' · ' : '', el('span', 'stamp-part', time));
+        return outer;
+    }
+
     /** الوقت اللي فات من فتح الطاولة — زي فوديكس. */
     function elapsed(iso) {
         if (!iso) return '—';
@@ -756,7 +765,7 @@
             r.payments.forEach((p) => {
                 const row = el('div', 'list-row');
                 const label = { cash: 'كاش', card: 'فيزا', transfer: 'تحويل' }[p.method] || p.method;
-                const t = el('bdi', null, F.time(p.paidAt));
+                const t = el('bdi', 'stamp-part', F.time(p.paidAt));
                 t.dir = 'ltr';
                 const by = (p.receivedBy && p.receivedBy.name) ? (' · ' + p.receivedBy.name) : '';
                 const meta = el('span');
@@ -992,7 +1001,7 @@
             await renderTables();
             await S.backup.autoSnapshot();
             const snaps = await S.backup.snapshots();
-            $('#snapshotInfo').textContent = snaps.length ? ('آخر نسخة تلقائية: ' + snaps[0].id) : '';
+            $('#snapshotInfo').replaceChildren(...(snaps.length ? ['آخر نسخة تلقائية: ', displayStamp(snaps[0].at || snaps[0].id)] : []));
             showScreen('screen-tables');
         } catch (e) {
             toast('مشكلة في التشغيل: ' + (e.message || e), 'error');
@@ -1483,8 +1492,8 @@
             list.innerHTML = '';
             return;
         }
-        const last = c.lastSyncAt ? F.dateTime(c.lastSyncAt) : 'لسه';
-        info.textContent = 'المطعم: ' + (c.restaurantName || '—') + ' • كود المطعم: ' + c.restaurantCode + ' • آخر مزامنة: ' + last;
+        info.replaceChildren('المطعم: ' + (c.restaurantName || 'غير محدد') + ' • كود المطعم: ', el('bdi',null,c.restaurantCode),
+            ' • آخر مزامنة: ', c.lastSyncAt ? displayStamp(c.lastSyncAt) : 'لسه');
         try {
             const res = await window.LuccaSync.devices();
             list.innerHTML = '';
@@ -1492,7 +1501,9 @@
                 const row = document.createElement('div');
                 row.className = 'device-row';
                 const nm = document.createElement('div');
-                nm.innerHTML = '<strong>' + (d.name || 'جهاز') + '</strong><span>' + (d.last_seen ? F.dateTime(d.last_seen) : 'لسه') + (d.id === res.current ? ' • الجهاز ده' : '') + '</span>';
+                const detail = el('span');
+                detail.append(d.last_seen ? displayStamp(d.last_seen) : 'لسه', d.id === res.current ? ' • الجهاز ده' : '');
+                nm.append(el('strong',null,d.name || 'جهاز'),detail);
                 row.appendChild(nm);
                 if (d.revoked) {
                     const badge = document.createElement('span');
@@ -1528,7 +1539,7 @@
 
             const snaps = await S.backup.snapshots();
             const last = snaps && snaps.length ? snaps[snaps.length - 1] : null;
-            set('#stBackup', last ? F.dateTime(last.at || last.id) : 'مفيش');
+            $('#stBackup').replaceChildren(last ? displayStamp(last.at || last.id) : 'مفيش');
 
             const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
             set('#stSize', est && est.usage ? (Math.round((est.usage / 1048576) * 10) / 10) + ' ميجا' : '—');
