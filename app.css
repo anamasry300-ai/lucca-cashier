@@ -454,3 +454,9 @@ body.bm-open .bm-fab{display:none;}
   .brand{font-size:.9rem;}
   .kpi-mini .label{font-size:.7rem;}
 }
+
+/* ================= صفحة الحالة ================= */
+.status-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:10px;}
+.status-grid > div{background:var(--bg-2);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:4px;}
+.status-grid span{font-size:.78rem;color:var(--muted);}
+.status-grid strong{font-size:1rem;color:var(--ink);font-weight:800;}

@@ -1120,7 +1120,7 @@
         $('#btnCreateUser').onclick = createUserFromForm;
         $('#btnReport').onclick = async () => { await renderReport(); showScreen('screen-report'); };
         $('#btnReportBack').onclick = () => showScreen('screen-tables');
-        $('#btnSettings').onclick = () => showScreen('screen-settings');
+        $('#btnSettings').onclick = async () => { showScreen('screen-settings'); await renderStatus(); };
         $('#btnSettingsBack').onclick = () => showScreen('screen-tables');
         $('#btnBackTables').onclick = async () => { await renderTables(); showScreen('screen-tables'); };
         $('#btnTakeaway').onclick = () => openType('takeaway');
@@ -1235,6 +1235,44 @@
     window.LuccaApp = { state, renderTables, renderReport, openPay, confirmPay, printReceipt };
 
     // ================= باتمان =================
+
+    // ================= صفحة الحالة =================
+    async function renderStatus() {
+        const set = (id, v) => { const el2 = $(id); if (el2) el2.textContent = v; };
+        try {
+            const ver = (document.querySelector('script[src*="app.js"]') || {}).src || '';
+            const m = ver.match(/v=([\d.]+)/);
+            set('#stVersion', m ? m[1] : '—');
+
+            const snaps = await S.backup.snapshots();
+            const last = snaps && snaps.length ? snaps[snaps.length - 1] : null;
+            set('#stBackup', last ? new Date(last.at || last.id).toLocaleString('ar-EG') : 'مفيش');
+
+            const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
+            set('#stSize', est && est.usage ? (Math.round((est.usage / 1048576) * 10) / 10) + ' ميجا' : '—');
+
+            const counts = await new Promise((res) => {
+                const rq = indexedDB.open('lucca_cashier');
+                rq.onsuccess = () => {
+                    const db = rq.result;
+                    const tx = db.transaction(['orders', 'payments'], 'readonly');
+                    const o = tx.objectStore('orders').count();
+                    const p = tx.objectStore('payments').count();
+                    let a = null; let b = null;
+                    o.onsuccess = () => { a = o.result; if (b != null) res({ o: a, p: b }); };
+                    p.onsuccess = () => { b = p.result; if (a != null) res({ o: a, p: b }); };
+                };
+                rq.onerror = () => res({ o: 0, p: 0 });
+            });
+            set('#stOrders', String(counts.o));
+            set('#stPayments', String(counts.p));
+            set('#stOnline', navigator.onLine ? 'متصل' : 'بدون إنترنت (شغال عادي)');
+            set('#stHint', 'البيانات محفوظة على الجهاز — النسخة الاحتياطية اليومية بتتعمل تلقائياً أول ما تفتح البرنامج كل يوم.');
+        } catch (e) {
+            set('#stHint', 'تعذر قراءة الحالة: ' + (e.message || e));
+        }
+    }
+
     // ================= درج باتمان =================
     const BM_STORE = 'bm_chat_v1';
 

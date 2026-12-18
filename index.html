@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.3.2">
+<link rel="stylesheet" href="app.css?v=2.4.0">
 </head>
 <body>
 
@@ -230,6 +230,19 @@
         <h1>الإعدادات</h1>
     </div>
     <div class="settings-body">
+        <div class="card" id="statusCard">
+            <h2>حالة النظام</h2>
+            <div class="status-grid" id="statusGrid">
+                <div><span>الإصدار</span><strong id="stVersion">—</strong></div>
+                <div><span>آخر نسخة احتياطية</span><strong id="stBackup">—</strong></div>
+                <div><span>حجم البيانات</span><strong id="stSize">—</strong></div>
+                <div><span>عدد الأوردرات</span><strong id="stOrders">—</strong></div>
+                <div><span>عدد الدفعات</span><strong id="stPayments">—</strong></div>
+                <div><span>الاتصال</span><strong id="stOnline">—</strong></div>
+            </div>
+            <p class="muted" id="stHint"></p>
+        </div>
+
         <div class="card">
             <h2>النسخ الاحتياطي</h2>
             <p class="muted">نسخة كاملة من كل البيانات (أوردرات، مدفوعات، منيو، إعدادات).</p>
@@ -409,13 +422,13 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="menu.js?v=2.3.2"></script>
-<script src="db.js?v=2.3.2"></script>
-<script src="auth.js?v=2.3.2"></script>
-<script src="services.js?v=2.3.2"></script>
-<script src="printer.js?v=2.3.2"></script>
-<script src="stock.js?v=2.3.2"></script>
-<script src="batman.js?v=2.3.2"></script>
-<script src="app.js?v=2.3.2"></script>
+<script src="menu.js?v=2.4.0"></script>
+<script src="db.js?v=2.4.0"></script>
+<script src="auth.js?v=2.4.0"></script>
+<script src="services.js?v=2.4.0"></script>
+<script src="printer.js?v=2.4.0"></script>
+<script src="stock.js?v=2.4.0"></script>
+<script src="batman.js?v=2.4.0"></script>
+<script src="app.js?v=2.4.0"></script>
 </body>
 </html>
