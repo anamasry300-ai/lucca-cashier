@@ -17,6 +17,7 @@ const SHELL = [
   'printer.js?v=2.6.0',
   'stock.js?v=2.6.0',
   'batman.js?v=2.6.0',
+  'sync.js?v=2.6.0',
   'manifest.webmanifest',
   'icon-192.png',
   'icon-512.png'
