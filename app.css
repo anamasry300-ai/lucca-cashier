@@ -87,7 +87,10 @@ main{padding:16px;max-width:1280px;margin:0 auto}
 .open-order-card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;cursor:pointer}
 
 /* ===== order screen ===== */
-.order-layout{display:grid;grid-template-columns:1fr 340px;gap:16px;align-items:start}
+.order-layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
+.order-layout>*{min-width:0}
+.menu-pane{min-width:0;max-width:100%}
+.cat-tabs{max-width:100%}
 @media (max-width:900px){.order-layout{grid-template-columns:1fr}}
 .search{
   width:100%;min-height:var(--tap);border-radius:12px;border:1px solid var(--line);
