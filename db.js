@@ -620,13 +620,15 @@
             for (const line of (doc.items || [])) {
                 const ing = await reqToPromise(s.ingredients.get(line.ingredientId));
                 if (!ing) continue;
-                ing.stock = Number(ing.stock || 0) + Number(line.qty || 0);
-                // متوسط التكلفة المرجّح — أدق من آخر سعر
-                const oldValue = Number(ing.stock || 0) * Number(ing.cost || 0);
-                const newValue = Number(line.qty || 0) * Number(line.unitCost || 0);
-                const newQty = Number(ing.stock || 0);
-                ing.cost = newQty > 0 ? ((oldValue + newValue) / newQty) : Number(line.unitCost || 0);
-                ing.lastCost = Number(line.unitCost || 0);
+                // متوسط التكلفة المرجّح: بنحسب على الرصيد القديم قبل ما نزوّد المخزون
+                const oldQty = Number(ing.stock || 0);
+                const oldCost = Number(ing.cost || 0);
+                const addQty = Number(line.qty || 0);
+                const addCost = Number(line.unitCost || 0);
+                const newQty = oldQty + addQty;
+                ing.cost = newQty > 0 ? ((oldQty * oldCost) + (addQty * addCost)) / newQty : addCost;
+                ing.stock = newQty;
+                ing.lastCost = addCost;
                 s.ingredients.put(ing);
                 s.stock_moves.put({ id: uid('mv'), ingredientId: ing.id, qty: Number(line.qty || 0), type: 'purchase', ref: doc.id, at: now.toISOString(), day: dayKey(now) });
             }
