@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: اختبارات + سلامة الملفات
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: تثبيت أدوات الاختبار
+        run: npm ci --no-audit --no-fund
+      - name: تشغيل الاختبارات
+        run: npm test
+      - name: فحص إن الصفحة والـmanifest والـsw سليمين
+        run: |
+          node -e "
+          const fs=require('fs');
+          const html=fs.readFileSync('index.html','utf8');
+          if(!html.includes('</html>')) throw new Error('index.html مش مكتمل');
+          const sw=fs.readFileSync('sw.js','utf8');
+          if(!/self.addEventListener\('fetch'/.test(sw)) throw new Error('sw.js مفيهوش fetch handler');
+          JSON.parse(fs.readFileSync('manifest.webmanifest','utf8'));
+          console.log('الصفحة والـsw والـmanifest سليمين');
+          "
+      - name: فحص صياغة جافاسكريبت
+        run: for f in *.js; do node --check "$f" || exit 1; done

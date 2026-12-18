@@ -1,0 +1,25 @@
+name: Lighthouse
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lighthouse:
+    name: أداء ووصولية على الموبايل
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: تشغيل Lighthouse على اللينك الرسمي
+        uses: treosh/lighthouse-ci-action@v12
+        with:
+          urls: |
+            https://lucca-cashier.pages.dev
+          uploadArtifacts: true
+          temporaryPublicStorage: true
+          runs: 3

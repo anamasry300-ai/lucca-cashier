@@ -205,6 +205,7 @@
     global.LuccaSync = {
         setup, join, login, syncNow, start, stop, devices, revoke, users,
         config: cfg, updatePill,
+        _sign: hmac,   // للاختبارات: نفس دالة التوقيع المستخدمة في كل طلب
         state: () => ({ busy: busy, lastError: lastError })
     };
 })(window);
