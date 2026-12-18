@@ -4,20 +4,20 @@
    - الملفات الثابتة: كاش الأول.
    - مفيش أي كتابة بيانات هنا — البيانات في IndexedDB ومش بتتأثر بتحديث الملفات.
 */
-const VERSION = 'lucca-cashier-v2.7.0';
+const VERSION = 'lucca-cashier-v2.7.1';
 const SHELL = [
   './',
   'index.html',
-  'app.css?v=2.7.0',
-  'app.js?v=2.7.0',
-  'db.js?v=2.7.0',
-  'auth.js?v=2.7.0',
-  'services.js?v=2.7.0',
-  'menu.js?v=2.7.0',
-  'printer.js?v=2.7.0',
-  'stock.js?v=2.7.0',
-  'batman.js?v=2.7.0',
-  'sync.js?v=2.7.0',
+  'app.css?v=2.7.1',
+  'app.js?v=2.7.1',
+  'db.js?v=2.7.1',
+  'auth.js?v=2.7.1',
+  'services.js?v=2.7.1',
+  'menu.js?v=2.7.1',
+  'printer.js?v=2.7.1',
+  'stock.js?v=2.7.1',
+  'batman.js?v=2.7.1',
+  'sync.js?v=2.7.1',
   'manifest.webmanifest',
   'icon-192.png',
   'icon-512.png'

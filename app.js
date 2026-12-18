@@ -690,6 +690,28 @@
         kpis.appendChild(kpi('طلبات لسه مفتوحة', String(r.openCount), r.voidCount ? (r.voidCount + ' ملغي') : ''));
         body.appendChild(kpis);
 
+        // تحذير أحمر: أي فاتورة عليها دفعات أكتر من اللازم
+        const dups = r.duplicatePayments || [];
+        if (dups.length) {
+            const warn = el('div', 'conflict-bar');
+            warn.textContent = '⚠️ ' + dups.length + ' فاتورة عليها دفعات زيادة (ممكن دفعة اتسجلت مرتين) — راجعها قبل ما تقفل اليوم';
+            body.appendChild(warn);
+            const dupCard = el('div', 'list-card');
+            dupCard.appendChild(el('h2', null, 'دفعات مكررة محتملة'));
+            dups.forEach((d) => {
+                const row = el('div', 'list-row');
+                row.appendChild(el('span', 'strong', d.orderNumber));
+                row.appendChild(el('span', 'muted', 'مدفوع ' + money(d.paidSum) + ' من إجمالي ' + money(d.total)));
+                row.appendChild(el('span', 'danger', 'زيادة ' + money(d.excess)));
+                dupCard.appendChild(row);
+            });
+            body.appendChild(dupCard);
+        }
+        if (r.warning) {
+            const w = el('p', 'danger strong', r.warning);
+            body.insertBefore(w, body.firstChild);
+        }
+
         const payCard = el('div', 'list-card');
         payCard.appendChild(el('h2', null, 'المدفوعات (' + r.payments.length + ')'));
         if (!r.payments.length) {
