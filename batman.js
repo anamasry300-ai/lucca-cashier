@@ -255,22 +255,31 @@
             STOP_WORDS.forEach((w) => { nameText = nameText.replace(new RegExp('(^|\\s)' + w + '(\\s|$)', 'g'), ' '); });
             nameText = nameText.replace(/\s+/g, ' ').trim();
             if (!nameText) return;
+            // الرقم اللي بعد "بـ" هو إجمالي البند — سعر الوحدة بيتحسب منه
+            let lineTotal = unitPrice;
+            let perUnit = unitPrice;
+            if (lineTotal != null && qty != null && qty > 0) {
+                perUnit = Math.round((lineTotal / qty) * 100) / 100;
+            }
             items.push({
                 nameText: nameText,
                 qty: qty,
                 unit: unit,
-                unitPrice: unitPrice,
-                missing: [!qty ? 'qty' : null, unitPrice == null ? 'price' : null].filter(Boolean)
+                lineTotal: lineTotal,
+                unitPrice: perUnit,
+                missing: [!qty ? 'qty' : null, lineTotal == null ? 'price' : null].filter(Boolean)
             });
         });
 
         // لو أكتر من بند وسعر واحد في الآخر → ده إجمالي الفاتورة مش سعر آخر بند
         let invoiceTotal = null;
-        const priced = items.filter((i) => i.unitPrice != null);
-        if (items.length > 1 && priced.length === 1 && items[items.length - 1].unitPrice != null) {
-            invoiceTotal = items[items.length - 1].unitPrice;
-            items[items.length - 1].unitPrice = null;
-            items[items.length - 1].missing = items[items.length - 1].missing.concat(['price']).filter((v, idx, arr) => arr.indexOf(v) === idx);
+        const priced = items.filter((i) => i.lineTotal != null);
+        if (items.length > 1 && priced.length === 1) {
+            const last = items[items.length - 1];
+            invoiceTotal = last.lineTotal;
+            last.lineTotal = null;
+            last.unitPrice = null;
+            last.missing = last.missing.concat(['price']).filter((v, idx, arr) => arr.indexOf(v) === idx);
         }
         return { items: items, supplier: supplier, invoiceTotal: invoiceTotal };
     }
