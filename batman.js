@@ -335,22 +335,34 @@
         return AR_ORD.some((w) => t.indexOf(normalizeArabic(w)) !== -1) || /\d/.test(t);
     }
 
+    function dedupeByName(list) {
+        const seen = {};
+        const out = [];
+        list.forEach((p) => {
+            const key = normalizeArabic(p.name);
+            if (seen[key]) return;
+            seen[key] = 1;
+            out.push(p);
+        });
+        return out;
+    }
+
     function matchProducts(nameText, products) {
         const n = normalizeArabic(nameText);
         if (!n) return [];
         const exact = products.filter((p) => normalizeArabic(p.name) === n);
-        if (exact.length) return exact;
+        if (exact.length) return dedupeByName(exact);
         const contains = products.filter((p) => {
             const pn = normalizeArabic(p.name);
             return pn.indexOf(n) !== -1 || n.indexOf(pn) !== -1;
         });
-        if (contains.length) return contains;
+        if (contains.length) return dedupeByName(contains);
         const words = n.split(' ').filter((w) => w.length > 2);
         if (!words.length) return [];
-        return products.filter((p) => {
+        return dedupeByName(products.filter((p) => {
             const pn = normalizeArabic(p.name);
             return words.some((w) => pn.indexOf(w) !== -1);
-        });
+        }));
     }
 
     /** يستخرج أمر أوردر من الجملة (بدون أي كتابة في قاعدة البيانات). */
