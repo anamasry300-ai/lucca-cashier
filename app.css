@@ -379,3 +379,18 @@ main{padding:20px;max-width:1400px;margin:0 auto}
 
 /* مودال الاسترداد فوق مودال الفاتورة */
 #refundModal{z-index:70}
+
+/* ================= بطاقة مراجعة المشتريات (باتمان) ================= */
+.bm-purchase{background:var(--card);border:1.5px solid var(--primary);max-width:100%;}
+.bm-items{display:grid;gap:10px;margin-top:12px;}
+.bm-item-row{display:grid;grid-template-columns:1.5fr .8fr .6fr .9fr auto;gap:8px;align-items:center;}
+.bm-item-row select,.bm-item-row input{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 10px;font-family:inherit;font-size:.95rem;background:#fff;color:var(--ink);}
+.bm-item-row input.need{border-color:var(--busy);background:var(--busy-bg);}
+.bm-line-total{font-weight:800;color:var(--ink);white-space:nowrap;}
+.bm-sum{margin-top:12px;font-weight:800;font-size:1.05rem;color:var(--ink);}
+.bm-sum.bm-ok{color:var(--ok-text);}
+.bm-cancelled{opacity:.75;}
+@media (max-width:640px){
+  .bm-item-row{grid-template-columns:1fr 1fr;gap:8px;}
+  .bm-item-row select{grid-column:1 / -1;}
+}

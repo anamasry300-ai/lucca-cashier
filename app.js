@@ -1228,6 +1228,138 @@
         wrap.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
 
+
+    // ================= بطاقة مراجعة فاتورة المشتريات (باتمان) =================
+    async function renderPurchaseCard(payload) {
+        const draft = payload.purchase;
+        const log = $('#batmanLog');
+        const wrap = document.createElement('div');
+        wrap.className = 'bm-msg bm-bot bm-purchase';
+        const head = document.createElement('div');
+        head.className = 'bm-head';
+        head.textContent = payload.headline || 'راجع الفاتورة قبل الحفظ';
+        wrap.appendChild(head);
+
+        const ingredients = await S.inventory.list();
+        const rows = [];
+        const box = document.createElement('div');
+        box.className = 'bm-items';
+
+        draft.items.forEach((it) => {
+            const row = document.createElement('div');
+            row.className = 'bm-item-row';
+
+            const sel = document.createElement('select');
+            ingredients.forEach((g) => {
+                const o = document.createElement('option');
+                o.value = g.id;
+                o.textContent = g.name + ' (' + g.unit + ')';
+                if (it.ingredientId === g.id) o.selected = true;
+                sel.appendChild(o);
+            });
+            const newOpt = document.createElement('option');
+            newOpt.value = '__new__';
+            newOpt.textContent = '➕ إضافة "' + it.nameText + '" كمكوّن جديد';
+            if (!it.ingredientId) newOpt.selected = true;
+            sel.appendChild(newOpt);
+
+            const qty = document.createElement('input');
+            qty.type = 'number'; qty.min = '0'; qty.step = '0.01';
+            qty.value = it.qty != null ? String(it.qty) : '';
+            qty.placeholder = 'كمية';
+            if (!it.qty) qty.classList.add('need');
+
+            const unit = document.createElement('input');
+            unit.type = 'text';
+            unit.value = it.unit || 'كجم';
+            unit.style.maxWidth = '78px';
+
+            const price = document.createElement('input');
+            price.type = 'number'; price.min = '0'; price.step = '0.01';
+            price.value = it.unitPrice != null ? String(it.unitPrice) : '';
+            price.placeholder = 'سعر الوحدة';
+            if (it.unitPrice == null) price.classList.add('need');
+
+            const totalEl = document.createElement('span');
+            totalEl.className = 'bm-line-total';
+
+            row.appendChild(sel); row.appendChild(qty); row.appendChild(unit); row.appendChild(price); row.appendChild(totalEl);
+            box.appendChild(row);
+
+            const recalc = () => {
+                const q = S.num.parse(qty.value || 0);
+                const pr = S.num.parse(price.value || 0);
+                totalEl.textContent = (q > 0 && pr > 0) ? money(q * pr) : '—';
+                const sum = rows.reduce((acc, r) => acc + (S.num.parse(r.qty.value || 0) * S.num.parse(r.price.value || 0)), 0);
+                sumEl.textContent = 'إجمالي الفاتورة: ' + money(sum);
+            };
+            qty.oninput = recalc;
+            price.oninput = recalc;
+            rows.push({ sel, qty, unit, price, nameText: it.nameText });
+        });
+        wrap.appendChild(box);
+
+        const sumEl = document.createElement('div');
+        sumEl.className = 'bm-sum';
+        wrap.appendChild(sumEl);
+
+        if (draft.invoiceTotal) {
+            const note = document.createElement('div');
+            note.className = 'bm-detail';
+            note.textContent = 'الإجمالي اللي قلته: ' + money(draft.invoiceTotal) + ' — محتاج سعر كل بند عشان أحسب صح (مش هخمّن).';
+            wrap.appendChild(note);
+        }
+
+        const actions = document.createElement('div');
+        actions.className = 'batman-chips';
+        const save = document.createElement('button');
+        save.type = 'button'; save.className = 'btn small'; save.textContent = '✅ حفظ الفاتورة';
+        const cancel = document.createElement('button');
+        cancel.type = 'button'; cancel.className = 'btn small ghost'; cancel.textContent = 'إلغاء';
+        cancel.onclick = () => {
+            wrap.classList.add('bm-cancelled');
+            actions.remove();
+            const done = document.createElement('div');
+            done.className = 'bm-detail';
+            done.textContent = 'تمام، ملغيت — مفيش حاجة اتسجلت.';
+            wrap.appendChild(done);
+        };
+        save.onclick = async () => {
+            save.disabled = true;
+            try {
+                const lines = [];
+                for (const r of rows) {
+                    const q = S.num.parse(r.qty.value || 0);
+                    const pr = S.num.parse(r.price.value || 0);
+                    if (!(q > 0)) throw new Error('فيه بند من غير كمية');
+                    if (!(pr > 0)) throw new Error('فيه بند من غير سعر');
+                    let id = r.sel.value;
+                    if (id === '__new__') {
+                        const created = await S.inventory.save({
+                            name: r.nameText, unit: r.unit.value || 'كجم', cost: pr, minStock: 0
+                        });
+                        id = created.id;
+                    }
+                    lines.push({ ingredientId: id, qty: q, unitCost: pr });
+                }
+                await S.purchases.create({ invoiceNo: '', items: lines });
+                actions.remove();
+                box.remove();
+                sumEl.textContent = 'تم تسجيل الفاتورة — المخزون اتحدّث ✓';
+                sumEl.classList.add('bm-ok');
+            } catch (e) {
+                toast(e.message || 'تعذر الحفظ', 'error');
+                save.disabled = false;
+            }
+        };
+        actions.appendChild(save); actions.appendChild(cancel);
+        wrap.appendChild(actions);
+
+        log.appendChild(wrap);
+        rows.forEach((r) => r.price.oninput());
+        wrap.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+
     async function askBatman() {
         const input = $('#batmanQ');
         const q = (input.value || '').trim();
@@ -1238,7 +1370,11 @@
         btn.disabled = true;
         try {
             const res = await window.LuccaBatman.ask(q);
-            addBatmanMessage('bot', res);
+            if (res && res.purchase) {
+                await renderPurchaseCard(res);
+            } else {
+                addBatmanMessage('bot', res);
+            }
         } catch (e) {
             addBatmanMessage('bot', { headline: 'حصلت مشكلة.', detail: e.message || '' });
         } finally {

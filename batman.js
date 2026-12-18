@@ -162,6 +162,160 @@
         };
     }
 
+
+    // ================= تسجيل المشتريات بالكلام =================
+    const UNIT_WORDS = [
+        { u: 'كجم', words: ['كجم', 'كيلو', 'كيلوجرام', 'كيلوجرامات', 'كج'] },
+        { u: 'جم', words: ['جم', 'جرام', 'جرامات', 'جرامات'] },
+        { u: 'لتر', words: ['لتر', 'لترات', 'ليتر'] },
+        { u: 'مل', words: ['مل', 'مليلتر'] },
+        { u: 'حبة', words: ['حبة', 'حبات', 'حبه'] },
+        { u: 'علبة', words: ['علبة', 'علب', 'علبه'] },
+        { u: 'كيس', words: ['كيس', 'أكياس', 'اكياس'] }
+    ];
+
+    const STOP_WORDS = ['اشتريت', 'اشتري', 'شراء', 'شريت', 'سجلت', 'سجل', 'فاتورة', 'فاتوره', 'مشتريات',
+        'من', 'مورد', 'المورد', 'اسمه', 'بـ', 'بسعر', 'ب', 'جنيه', 'ج.م', 'ج', 'و', 'كام', 'النهاردة'];
+
+    function arabicDigitsToLatin(str) {
+        return String(str || '').replace(/[٠-٩]/g, (ch) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(ch)))
+            .replace(/[۰-۹]/g, (ch) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(ch)));
+    }
+
+    function normalizeArabic(str) {
+        return arabicDigitsToLatin(str).replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+            .replace(/[ًٌٍَُِّْـ]/g, '').toLowerCase().trim();
+    }
+
+    /** هل الجملة طلب تسجيل مشتريات؟ */
+    function isPurchaseText(text) {
+        const t = normalizeArabic(text);
+        if (has(t, ['مبيعات', 'كاش ولا', 'فيزا', 'متوسط', 'هامش', 'اكتر اصناف', 'أكثر أصناف'])) return false;
+        if (has(t, ['اشتريت', 'اشتري', 'شراء', 'شريت', 'سجلت', 'مشتريات', 'فاتوره من مورد', 'فاتورة من مورد'])) return true;
+        if (has(t, ['فاتوره', 'فاتورة']) && /\d/.test(arabicDigitsToLatin(t))) return true;
+        // جملة فيها كمية ووحدة وسعر من غير كلمة "اشتريت"
+        const qtyUnit = /\d+\s*(كجم|كيلو|كيلوجرام|لتر|جم|جرام|مل|حبه|حبة|علبه|علبة|كيس)/.test(t);
+        const hasPrice = /(?:^|\s)(?:ب|بسعر)\s*\d+/.test(t);
+        return qtyUnit && hasPrice;
+    }
+
+    function unitOf(word) {
+        const w = normalizeArabic(word);
+        for (const u of UNIT_WORDS) {
+            if (u.words.some((x) => normalizeArabic(x) === w || w.indexOf(normalizeArabic(x)) !== -1)) return u.u;
+        }
+        return null;
+    }
+
+    /** يقسّم الجملة لبنود على "و" اللي بعدها رقم أو فاصلة. */
+    function splitItems(text) {
+        const t = arabicDigitsToLatin(text).replace(/\s+/g, ' ');
+        const parts = t.split(/\s+و(?=\s*[\d٠-٩])|[,،+]|\s+و\s+(?=[^\s]*\s*\d)/).map((x) => x.trim()).filter(Boolean);
+        return parts.length ? parts : [t];
+    }
+
+    /**
+     * يستخرج البنود من جملة عربية. بيرجّع {items, supplier, invoiceTotal, missing}
+     * كل بند: {nameText, qty, unit, unitPrice, lineTotal, missing:['qty'|'price'|'name']}
+     */
+    function parsePurchaseText(text) {
+        const raw = arabicDigitsToLatin(text);
+        let supplier = null;
+        const supMatch = raw.match(/(?:من مورد|مورد|من)\s+([^\d,،]{2,30})/);
+        if (supMatch) {
+            const cand = supMatch[1].replace(/اسمه|اسمها/g, '').trim();
+            if (cand && !/^(كاش|فيزا|تحويل)$/.test(cand)) supplier = cand;
+        }
+
+        // نشيل جملة المورد من النص عشان ماتدخلش في اسم البند
+        let body = raw;
+        if (supMatch) body = raw.replace(supMatch[0], ' ');
+        const segments = splitItems(body);
+        const items = [];
+        segments.forEach((seg) => {
+            let s2 = seg;
+            // سعر البند: بعد بـ / بسعر / ب
+            let unitPrice = null;
+            const priceMatch = s2.match(/(?:بـ|بسعر|ب)\s*(\d+(?:[.,]\d+)?)\s*(?:جنيه|ج\.م|ج)?\s*$/);
+            if (priceMatch) {
+                unitPrice = Number(priceMatch[1].replace(',', '.'));
+                s2 = s2.slice(0, priceMatch.index).trim();
+            }
+            // كمية + وحدة
+            let qty = null;
+            let unit = null;
+            const qtyUnit = s2.match(/(\d+(?:[.,]\d+)?)\s*([^\s\d]{1,12})?/);
+            if (qtyUnit) {
+                qty = Number(qtyUnit[1].replace(',', '.'));
+                unit = qtyUnit[2] ? unitOf(qtyUnit[2]) : null;
+                s2 = (s2.slice(0, qtyUnit.index) + ' ' + s2.slice(qtyUnit.index + qtyUnit[0].length)).trim();
+            }
+            // الاسم: نشيل كلمات الحشو
+            let nameText = s2;
+            STOP_WORDS.forEach((w) => { nameText = nameText.replace(new RegExp('(^|\\s)' + w + '(\\s|$)', 'g'), ' '); });
+            nameText = nameText.replace(/\s+/g, ' ').trim();
+            if (!nameText) return;
+            items.push({
+                nameText: nameText,
+                qty: qty,
+                unit: unit,
+                unitPrice: unitPrice,
+                missing: [!qty ? 'qty' : null, unitPrice == null ? 'price' : null].filter(Boolean)
+            });
+        });
+
+        // لو أكتر من بند وسعر واحد في الآخر → ده إجمالي الفاتورة مش سعر آخر بند
+        let invoiceTotal = null;
+        const priced = items.filter((i) => i.unitPrice != null);
+        if (items.length > 1 && priced.length === 1 && items[items.length - 1].unitPrice != null) {
+            invoiceTotal = items[items.length - 1].unitPrice;
+            items[items.length - 1].unitPrice = null;
+            items[items.length - 1].missing = items[items.length - 1].missing.concat(['price']).filter((v, idx, arr) => arr.indexOf(v) === idx);
+        }
+        return { items: items, supplier: supplier, invoiceTotal: invoiceTotal };
+    }
+
+    /** يطابق اسم مكتوب مع مكوّن موجود (تطابق تام → احتواء → تشابه كلمات). */
+    function matchIngredient(nameText, ingredients) {
+        const n = normalizeArabic(nameText);
+        if (!n) return null;
+        let hit = ingredients.find((i) => normalizeArabic(i.name) === n);
+        if (hit) return hit;
+        hit = ingredients.find((i) => normalizeArabic(i.name).indexOf(n) !== -1 || n.indexOf(normalizeArabic(i.name)) !== -1);
+        if (hit) return hit;
+        const words = n.split(' ').filter((w) => w.length > 2);
+        if (!words.length) return null;
+        return ingredients.find((i) => {
+            const iw = normalizeArabic(i.name);
+            return words.some((w) => iw.indexOf(w) !== -1);
+        }) || null;
+    }
+
+    /** يبني مسودة فاتورة للمراجعة (مفيش حفظ هنا). */
+    async function buildPurchaseDraft(text) {
+        const parsed = parsePurchaseText(text);
+        if (!parsed.items.length) return null;
+        const ingredients = await S.inventory.list();
+        const items = parsed.items.map((it) => {
+            const match = matchIngredient(it.nameText, ingredients);
+            return Object.assign({}, it, {
+                ingredientId: match ? match.id : null,
+                matchedName: match ? match.name : null,
+                unit: it.unit || (match ? match.unit : 'كجم')
+            });
+        });
+        const missingQty = items.filter((i) => !i.qty).length;
+        const missingPrice = items.filter((i) => i.unitPrice == null).length;
+        return {
+            items: items,
+            supplier: parsed.supplier,
+            invoiceTotal: parsed.invoiceTotal || null,
+            missingQty: missingQty,
+            missingPrice: missingPrice,
+            newOnes: items.filter((i) => !i.ingredientId).map((i) => i.nameText)
+        };
+    }
+
     // ---------- التوجيه ----------
     const SUGGESTIONS = ['مبيعات النهاردة', 'مبيعات الأسبوع', 'كاش ولا فيزا', 'أكثر ٥ أصناف', 'متوسط الفاتورة', 'الأصناف اللي هامشها ضعيف', 'المخزون اللي قرب يخلص'];
 
@@ -171,6 +325,7 @@
         if (!t) return null;
 
         // الترتيب مهم: الأخص الأول. "مبيعات" لوحدها مش سؤال عن الأصناف.
+        if (isPurchaseText(t)) return 'purchase';
         if (has(t, ['مخزون', 'مكونات', 'مكوّنات', 'ناقص', 'يخلص', 'قرب يخلص'])) return 'lowStock';
         if (has(t, ['هامش', 'كوست', 'تكلفة']) && has(t, KEYWORDS.weak)) return 'weakMargins';
         if (has(t, ['هامش']) && !has(t, ['صنف', 'أصناف', 'اصناف'])) return 'weakMargins';
@@ -180,6 +335,23 @@
         if (has(t, KEYWORDS.cash) || has(t, KEYWORDS.card) || has(t, ['طريقة الدفع', 'طرق الدفع'])) return 'paymentMix';
         if (has(t, KEYWORDS.sales)) return 'sales';
         return null;
+    }
+
+    async function answerPurchase(text) {
+        const draft = await buildPurchaseDraft(text);
+        if (!draft) {
+            return {
+                headline: 'مقدرتش أطلّع بنود من الجملة.',
+                numbers: [],
+                detail: 'جرب كده: "اشتريت ٢ كجم بن بـ٨٠٠" أو "فاتورة من مورد التلاجة: ١٠ لتر لبن بـ٦٥٠".'
+            };
+        }
+        return {
+            headline: 'راجع الفاتورة قبل الحفظ — مش هسجل حاجة غير لما تأكد.',
+            numbers: [],
+            detail: '',
+            purchase: draft
+        };
     }
 
     async function ask(question) {
@@ -208,5 +380,5 @@
         };
     }
 
-    global.LuccaBatman = { ask: ask, suggestions: SUGGESTIONS, route: route };
+    global.LuccaBatman = { ask: ask, suggestions: SUGGESTIONS, route: route, parsePurchaseText: parsePurchaseText, buildPurchaseDraft: buildPurchaseDraft, normalizeArabic: normalizeArabic };
 })(window);
