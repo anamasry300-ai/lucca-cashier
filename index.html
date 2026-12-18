@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.5.1">
+<link rel="stylesheet" href="app.css?v=1.6.0">
 </head>
 <body>
 
@@ -22,6 +22,7 @@
         <span class="pill" id="netPill" title="حالة الاتصال">متصل</span>
         <span class="pill" id="syncPill" title="طلبات في انتظار المزامنة">0 للمزامنة</span>
         <div class="nav-manager" id="navManager">
+            <button class="btn ghost" id="btnBatman" type="button">🦇 باتمان</button>
             <button class="btn ghost" id="btnStock" type="button">📦 المخزون</button>
             <button class="btn ghost" id="btnMenu" type="button">🍽️ المنيو</button>
             <button class="btn ghost" id="btnReport" type="button">📊 تقرير اليوم</button>
@@ -116,6 +117,27 @@
     </div>
     <input type="search" id="menuSearch" class="search" placeholder="ابحث عن صنف…" autocomplete="off">
     <div id="menuList" class="menu-admin-list"></div>
+</section>
+
+<!-- ============ باتمان ============ -->
+<section id="screen-batman" class="screen">
+    <div class="section-head">
+        <button class="btn ghost" id="btnBatmanBack" type="button">← رجوع</button>
+        <h1>باتمان</h1>
+    </div>
+    <div class="batman-card">
+        <div id="batmanLog" class="batman-log">
+            <div class="bm-msg bm-bot">
+                <div class="bm-head">أهلاً 👋 اسألني عن مبيعاتك وأنا أجاوبك بالأرقام من سجلاتك.</div>
+                <div class="bm-detail">كل رقم هنا محسوب من فواتيرك المسجلة — مش تخمين.</div>
+            </div>
+        </div>
+        <div class="batman-chips" id="batmanChips"></div>
+        <div class="batman-input">
+            <input id="batmanQ" type="text" placeholder="اكتب سؤالك… مثلاً: مبيعات الأسبوع كام؟" autocomplete="off">
+            <button class="btn" id="batmanSend" type="button">اسأل</button>
+        </div>
+    </div>
 </section>
 
 <!-- ============ المخزون ============ -->
@@ -335,12 +357,13 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="menu.js?v=1.5.1"></script>
-<script src="db.js?v=1.5.1"></script>
-<script src="auth.js?v=1.5.1"></script>
-<script src="services.js?v=1.5.1"></script>
-<script src="printer.js?v=1.5.1"></script>
-<script src="stock.js?v=1.5.1"></script>
-<script src="app.js?v=1.5.1"></script>
+<script src="menu.js?v=1.6.0"></script>
+<script src="db.js?v=1.6.0"></script>
+<script src="auth.js?v=1.6.0"></script>
+<script src="services.js?v=1.6.0"></script>
+<script src="printer.js?v=1.6.0"></script>
+<script src="stock.js?v=1.6.0"></script>
+<script src="batman.js?v=1.6.0"></script>
+<script src="app.js?v=1.6.0"></script>
 </body>
 </html>

@@ -412,6 +412,60 @@
             }
             return r;
         },
+        /** تقرير مدى بالأيام: days = عدد الأيام للخلف (0 = النهاردة، 1 = من امبارح للنهاردة). */
+        async range(fromDay, toDay) {
+            guardManager();
+            return Repo.rangeReport(fromDay, toDay);
+        },
+
+        /** أكثر الأصناف مبيعاً في مدى. */
+        async topProducts(fromDay, toDay, n) {
+            guardManager();
+            const r = await Repo.rangeReport(fromDay, toDay);
+            return r.products.slice(0, n || 5);
+        },
+
+        /** متوسط الفاتورة في مدى. */
+        async avgTicket(fromDay, toDay) {
+            guardManager();
+            const r = await Repo.rangeReport(fromDay, toDay);
+            return { avgTicket: r.avgTicket, invoices: r.settledCount, total: r.total };
+        },
+
+        /** توزيع طرق الدفع في مدى. */
+        async paymentMix(fromDay, toDay) {
+            guardManager();
+            const r = await Repo.rangeReport(fromDay, toDay);
+            const total = r.total || 0;
+            const pct = (v) => (total > 0 ? Math.round((v / total) * 1000) / 10 : 0);
+            return {
+                total: r.total,
+                cash: r.byMethod.cash || 0,
+                card: r.byMethod.card || 0,
+                transfer: r.byMethod.transfer || 0,
+                cashPct: pct(r.byMethod.cash || 0),
+                cardPct: pct(r.byMethod.card || 0),
+                transferPct: pct(r.byMethod.transfer || 0)
+            };
+        },
+
+        /** أصناف هامشها ضعيف (أقل من حد معين) — بس اللي مكوّناتها محددة. */
+        async weakMargins(minMarginPct) {
+            guardManager();
+            const rows = await CostService.productCosts();
+            const threshold = Number(minMarginPct == null ? 30 : minMarginPct);
+            return rows.filter((r) => r.hasRecipe && r.marginPct < threshold)
+                .sort((a, b) => a.marginPct - b.marginPct);
+        },
+
+        /** ملخص المخزون اللي قرب يخلص. */
+        async lowStock() {
+            guardManager();
+            const rows = await Repo.listIngredients();
+            return rows.filter((r) => Number(r.stock || 0) <= Number(r.minStock || 0))
+                .map((r) => ({ name: r.name, stock: r.stock, unit: r.unit, minStock: r.minStock }));
+        },
+
         csv(report) {
             const lines = [['الوقت', 'رقم الفاتورة', 'الطريقة', 'المبلغ']];
             (report.payments || []).forEach((p) => {

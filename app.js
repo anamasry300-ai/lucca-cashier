@@ -792,7 +792,7 @@
 
     function applyRole() {
         const isManager = A.isManager();
-        ['#btnMenu', '#btnReport', '#btnSettings', '#btnUsers', '#btnStock'].forEach((sel) => {
+        ['#btnMenu', '#btnReport', '#btnSettings', '#btnUsers', '#btnStock', '#btnBatman'].forEach((sel) => {
             const b = $(sel);
             if (b) b.classList.toggle('role-hide', !isManager);
         });
@@ -929,6 +929,10 @@
             showScreen('screen-stock');
         };
         $('#btnStockBack').onclick = () => showScreen('screen-tables');
+        $('#btnBatman').onclick = () => { showScreen('screen-batman'); renderBatmanChips(); setTimeout(() => $('#batmanQ').focus(), 100); };
+        $('#btnBatmanBack').onclick = () => showScreen('screen-tables');
+        $('#batmanSend').onclick = () => askBatman();
+        $('#batmanQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') askBatman(); });
         $('#btnUsersBack').onclick = () => showScreen('screen-tables');
         $('#btnCreateUser').onclick = createUserFromForm;
         $('#btnReport').onclick = async () => { await renderReport(); showScreen('screen-report'); };
@@ -1029,4 +1033,85 @@
     });
 
     window.LuccaApp = { state, renderTables, renderReport, openPay, confirmPay, printReceipt };
+
+    // ================= باتمان =================
+    function renderBatmanChips() {
+        const box = $('#batmanChips');
+        if (!box || box.dataset.ready) return;
+        box.dataset.ready = '1';
+        (window.LuccaBatman ? window.LuccaBatman.suggestions : []).forEach((q) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'chip';
+            b.textContent = q;
+            b.onclick = () => { $('#batmanQ').value = q; askBatman(); };
+            box.appendChild(b);
+        });
+    }
+
+    function addBatmanMessage(role, payload) {
+        const log = $('#batmanLog');
+        const wrap = document.createElement('div');
+        wrap.className = 'bm-msg ' + (role === 'user' ? 'bm-user' : 'bm-bot');
+        const head = document.createElement('div');
+        head.className = 'bm-head';
+        head.textContent = payload.headline;
+        wrap.appendChild(head);
+        if (payload.numbers && payload.numbers.length) {
+            const list = document.createElement('div');
+            list.className = 'bm-nums';
+            payload.numbers.forEach((n) => {
+                const row = document.createElement('div');
+                row.className = 'bm-num-row';
+                const l = document.createElement('span');
+                l.textContent = n.label;
+                const v = document.createElement('strong');
+                v.textContent = n.value;
+                row.appendChild(l); row.appendChild(v);
+                list.appendChild(row);
+            });
+            wrap.appendChild(list);
+        }
+        if (payload.detail) {
+            const d = document.createElement('div');
+            d.className = 'bm-detail';
+            d.textContent = payload.detail;
+            wrap.appendChild(d);
+        }
+        if (payload.suggestions && payload.suggestions.length) {
+            const box = document.createElement('div');
+            box.className = 'batman-chips';
+            payload.suggestions.forEach((q) => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'chip';
+                b.textContent = q;
+                b.onclick = () => { $('#batmanQ').value = q; askBatman(); };
+                box.appendChild(b);
+            });
+            wrap.appendChild(box);
+        }
+        log.appendChild(wrap);
+        wrap.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+
+    async function askBatman() {
+        const input = $('#batmanQ');
+        const q = (input.value || '').trim();
+        if (!q) return;
+        addBatmanMessage('user', { headline: q });
+        input.value = '';
+        const btn = $('#batmanSend');
+        btn.disabled = true;
+        try {
+            const res = await window.LuccaBatman.ask(q);
+            addBatmanMessage('bot', res);
+        } catch (e) {
+            addBatmanMessage('bot', { headline: 'حصلت مشكلة.', detail: e.message || '' });
+        } finally {
+            btn.disabled = false;
+            input.focus();
+        }
+    }
+
 })();

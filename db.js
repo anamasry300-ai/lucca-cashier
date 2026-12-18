@@ -566,6 +566,47 @@
         return reqToPromise(tx.objectStore('users').count());
     }
 
+    /**
+     * تقرير مدى: يجمع المدفوعات والأوردرات والأصناف بين يومين (شامل الطرفين).
+     * fromDay/toDay بصيغة YYYY-MM-DD. كل الأرقام اللي باتمان بيقولها بتيجي من هنا.
+     */
+    async function rangeReport(fromDay, toDay) {
+        const db = await openDb();
+        const range = IDBKeyRange.bound(fromDay, toDay);
+        const tx = db.transaction(['payments', 'orders', 'order_items'], 'readonly');
+        const payments = await reqToPromise(tx.objectStore('payments').index('day').getAll(range));
+        const orders = await reqToPromise(tx.objectStore('orders').index('day').getAll(range));
+
+        const byMethod = { cash: 0, card: 0, transfer: 0 };
+        payments.forEach((p) => { byMethod[p.method] = (byMethod[p.method] || 0) + (p.amount || 0); });
+        const total = payments.reduce((sum, p) => sum + (p.amount || 0), 0);
+
+        const settled = orders.filter((o) => o.status === 'settled');
+        const settledIds = new Set(settled.map((o) => o.id));
+        const itemsAll = await reqToPromise(tx.objectStore('order_items').getAll());
+        const items = itemsAll.filter((it) => settledIds.has(it.orderId));
+
+        const byProduct = {};
+        items.forEach((it) => {
+            const k = it.productId || it.name;
+            if (!byProduct[k]) byProduct[k] = { productId: k, name: it.name, qty: 0, revenue: 0 };
+            byProduct[k].qty += it.qty || 0;
+            byProduct[k].revenue += (it.price || 0) * (it.qty || 0);
+        });
+
+        return {
+            fromDay: fromDay,
+            toDay: toDay,
+            total: Math.round(total * 100) / 100,
+            byMethod: byMethod,
+            paymentCount: payments.length,
+            settledCount: settled.length,
+            avgTicket: settled.length ? Math.round((total / settled.length) * 100) / 100 : 0,
+            products: Object.values(byProduct).sort((a, b) => b.qty - a.qty),
+            payments: payments
+        };
+    }
+
     // ---------- المخزون والمشتريات والكوست ----------
     async function listIngredients() {
         const db = await openDb();
@@ -785,6 +826,7 @@
         voidOrder,
         markPrinted,
         dayReport,
+        rangeReport,
         recentOrders,
         exportAll,
         importAll,
