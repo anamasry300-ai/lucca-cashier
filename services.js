@@ -587,6 +587,11 @@
         },
         async getFail() { return Repo.getSystemSetting('loginFail', { count: 0, lockedUntil: 0 }); },
         async setFail(value) { return Repo.setSystemSetting('loginFail', value); },
+        // ---------- طابور الصوت ----------
+        async queueVoice(entry) { return Repo.queueVoice(entry); },
+        async listVoiceQueue() { return Repo.listVoiceQueue(); },
+        async deleteVoice(id) { return Repo.deleteVoice(id); },
+
         async isLockdown() { const v = await Repo.getSystemSetting('lockdown', { on: false }); return !!(v && v.on); },
         async setLockdown(value) { return Repo.setSystemSetting('lockdown', value); }
     };

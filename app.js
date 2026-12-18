@@ -1079,7 +1079,17 @@
             if ('serviceWorker' in navigator) {
                 navigator.serviceWorker.register('sw.js').catch(() => {});
             }
+            window.addEventListener('online', () => { flushVoiceQueue(); });
             await startApp();
+            // نسخة أمان لو الداتابيز اتحدّثت من إصدار قديم + إفراغ طابور الصوت
+            try {
+                const from = DB.upgradeFrom ? DB.upgradeFrom() : 0;
+                if (from > 0) {
+                    await S.backup.autoSnapshot();
+                    await S.security.audit('db.upgrade', { from: from });
+                }
+            } catch (e) { /* مش حرج */ }
+            flushVoiceQueue();
         } catch (e) {
             toast('مشكلة في التشغيل: ' + (e.message || e), 'error');
         }
@@ -1367,22 +1377,62 @@
         }
     }
 
+    async function uploadVoice(blob) {
+        const url = await voiceUrl();
+        const res = await fetch(url, { method: 'POST', headers: { 'content-type': blob.type || 'audio/webm' }, body: blob });
+        if (!res.ok) throw new Error('server ' + res.status);
+        const data = await res.json();
+        if (data && data.error) throw new Error(data.error);
+        return ((data && data.text) || '').trim();
+    }
+
     async function sendVoice(blob) {
         const btn = $('#batmanMic');
         btn.disabled = true;
         try {
-            const url = await voiceUrl();
-            const res = await fetch(url, { method: 'POST', headers: { 'content-type': blob.type || 'audio/webm' }, body: blob });
-            if (!res.ok) throw new Error('server ' + res.status);
-            const data = await res.json();
-            const text = (data && data.text || '').trim();
+            const text = await uploadVoice(blob);
             if (!text) { toast('مسمعتش كلام واضح — جرّب تاني', 'error'); return; }
             $('#batmanQ').value = text;
             await askBatman();
         } catch (e) {
-            toast('مفيش نت أو خدمة الصوت مش جاهزة — اكتب أو جرّب تاني', 'error');
+            // مفيش تسجيل بيضيع: بنحفظه على الجهاز ونعيد تلقائي
+            try {
+                const buf = await blob.arrayBuffer();
+                await S.security.queueVoice({
+                    id: 'vq-' + Date.now().toString(36),
+                    at: new Date().toISOString(),
+                    type: blob.type || 'audio/webm',
+                    data: buf,
+                    tries: 1,
+                    lastError: String(e.message || e)
+                });
+                toast('الرفع فشل — التسجيل اتحفظ على الجهاز وهيتعاد لوحده', 'error');
+            } catch (e2) {
+                toast('مفيش نت — اكتب أو جرّب تاني', 'error');
+            }
         } finally {
             btn.disabled = false;
+        }
+    }
+
+    /** إعادة محاولة رفع التسجيلات المعلّقة (عند الفتح أو رجوع النت). */
+    async function flushVoiceQueue() {
+        let rows = [];
+        try { rows = await S.security.listVoiceQueue(); } catch (e) { return; }
+        if (!rows.length) return;
+        for (const r of rows) {
+            try {
+                const blob = new Blob([r.data], { type: r.type });
+                const text = await uploadVoice(blob);
+                if (text) {
+                    await S.security.deleteVoice(r.id);
+                    $('#batmanQ').value = text;
+                    toast('اترفع تسجيل كان معلّق: ' + text.slice(0, 40), 'ok');
+                }
+            } catch (e) {
+                // لسه مفيش نت — نسيبها
+                break;
+            }
         }
     }
 

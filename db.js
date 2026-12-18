@@ -13,7 +13,8 @@
     'use strict';
 
     const DB_NAME = 'lucca_cashier';
-    const DB_VERSION = 3;
+    const DB_VERSION = 4;
+    let upgradeFrom = 0;   // لو الداتابيز اتحدّثت من إصدار قديم، بناخد نسخة أمان بعد الفتح
 
     const STORE_DEFS = [
         { name: 'settings', keyPath: 'key' },
@@ -32,7 +33,8 @@
         { name: 'shifts', keyPath: 'id', indexes: [['openedAt', 'openedAt']] },
         { name: 'outbox', keyPath: 'id', indexes: [['synced', 'synced']] },
         { name: 'snapshots', keyPath: 'id' },
-        { name: 'audit', keyPath: 'id', indexes: [['at', 'at']] }
+        { name: 'audit', keyPath: 'id', indexes: [['at', 'at']] },
+        { name: 'voice_queue', keyPath: 'id', indexes: [['at', 'at']] }
     ];
 
     let dbPromise = null;
@@ -42,6 +44,7 @@
         dbPromise = new Promise((resolve, reject) => {
             const req = indexedDB.open(DB_NAME, DB_VERSION);
             req.onupgradeneeded = (ev) => {
+                upgradeFrom = ev.oldVersion || 0;
                 const db = req.result;
                 for (const def of STORE_DEFS) {
                     if (db.objectStoreNames.contains(def.name)) continue;
@@ -893,6 +896,25 @@
         };
     }
 
+    // ---------- طابور التسجيلات الصوتية (مفيش تسجيل بيضيع) ----------
+    async function queueVoice(entry) {
+        return run(['voice_queue'], 'readwrite', (s) => {
+            s.voice_queue.put(entry);
+            return entry;
+        });
+    }
+
+    async function listVoiceQueue() {
+        const db = await openDb();
+        const tx = db.transaction('voice_queue', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('voice_queue').getAll());
+        return rows.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    }
+
+    async function deleteVoice(id) {
+        return run(['voice_queue'], 'readwrite', (s) => { s.voice_queue.delete(id); });
+    }
+
     /** كل دفعات طلب معيّن، الأقدم الأول. */
     async function paymentsForOrder(orderId) {
         const db = await openDb();
@@ -1138,12 +1160,16 @@
         addPayment,
         refundOrder,
         paymentsForOrder,
+        queueVoice,
+        listVoiceQueue,
+        deleteVoice,
         voidOrder,
         markPrinted,
         dayReport,
         rangeReport,
         auditLog,
         setSystemSetting,
+        upgradeFrom: () => upgradeFrom,
         getSystemSetting,
         recentOrders,
         exportAll,
