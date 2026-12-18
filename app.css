@@ -328,3 +328,17 @@ main{padding:20px;max-width:1400px;margin:0 auto}
   #receiptModal .modal-actions{display:none}
   @page{margin:4mm}
 }
+
+/* قائمة المدير: مضغوطة على الموبايل */
+.nav-manager{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.more-btn{display:none}
+@media (max-width:640px){
+  .nav-manager{
+    position:fixed;top:64px;right:8px;left:8px;z-index:70;display:none;
+    background:var(--brand);border-radius:18px;padding:12px;gap:8px;
+    box-shadow:var(--shadow-lg);
+  }
+  .nav-manager.open{display:flex}
+  .nav-manager .btn{flex:1 1 44%;min-height:50px;font-size:.9rem}
+  .more-btn{display:inline-flex;min-height:40px;padding:0 12px;font-size:1.05rem}
+}

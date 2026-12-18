@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.3.4">
+<link rel="stylesheet" href="app.css?v=1.3.5">
 </head>
 <body>
 
@@ -21,11 +21,14 @@
         <span class="pill" id="userPill" title="المستخدم الحالي">—</span>
         <span class="pill" id="netPill" title="حالة الاتصال">متصل</span>
         <span class="pill" id="syncPill" title="طلبات في انتظار المزامنة">0 للمزامنة</span>
-        <button class="btn ghost" id="btnMenu" type="button">🍽️ المنيو</button>
-        <button class="btn ghost" id="btnReport" type="button">📊 تقرير اليوم</button>
-        <button class="btn ghost" id="btnUsers" type="button">👤 المستخدمين</button>
-        <button class="btn ghost" id="btnSettings" type="button">⚙️ إعدادات</button>
-        <button class="btn ghost" id="btnLogout" type="button">🚪 خروج</button>
+        <div class="nav-manager" id="navManager">
+            <button class="btn ghost" id="btnMenu" type="button">🍽️ المنيو</button>
+            <button class="btn ghost" id="btnReport" type="button">📊 تقرير اليوم</button>
+            <button class="btn ghost" id="btnUsers" type="button">👤 المستخدمين</button>
+            <button class="btn ghost" id="btnSettings" type="button">⚙️ إعدادات</button>
+            <button class="btn ghost" id="btnLogout" type="button">🚪 خروج</button>
+        </div>
+        <button class="btn ghost more-btn" id="btnMore" type="button" aria-label="القائمة">☰</button>
     </div>
 </header>
 
@@ -322,11 +325,11 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="menu.js?v=1.3.4"></script>
-<script src="db.js?v=1.3.4"></script>
-<script src="auth.js?v=1.3.4"></script>
-<script src="services.js?v=1.3.4"></script>
-<script src="printer.js?v=1.3.4"></script>
-<script src="app.js?v=1.3.4"></script>
+<script src="menu.js?v=1.3.5"></script>
+<script src="db.js?v=1.3.5"></script>
+<script src="auth.js?v=1.3.5"></script>
+<script src="services.js?v=1.3.5"></script>
+<script src="printer.js?v=1.3.5"></script>
+<script src="app.js?v=1.3.5"></script>
 </body>
 </html>

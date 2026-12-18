@@ -915,7 +915,13 @@
         $('#btnSetup').onclick = doSetup;
         $('#btnLogin').onclick = doLogin;
         $('#loginPin').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
-        $('#btnLogout').onclick = () => { A.logout(); state.order = null; showAuth('login', 'تم الخروج'); };
+        $('#btnLogout').onclick = () => { A.logout(); state.order = null; $('#navManager').classList.remove('open'); showAuth('login', 'تم الخروج'); };
+        const moreBtn = $('#btnMore');
+        if (moreBtn) moreBtn.onclick = (e) => { e.stopPropagation(); $('#navManager').classList.toggle('open'); };
+        document.addEventListener('click', (e) => {
+            const nm = $('#navManager');
+            if (nm && nm.classList.contains('open') && !nm.contains(e.target) && e.target.id !== 'btnMore') nm.classList.remove('open');
+        });
         $('#btnUsers').onclick = async () => { await renderUsers(); showScreen('screen-users'); };
         $('#btnUsersBack').onclick = () => showScreen('screen-tables');
         $('#btnCreateUser').onclick = createUserFromForm;
