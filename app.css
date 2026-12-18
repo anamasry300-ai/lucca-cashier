@@ -204,3 +204,7 @@ main{padding:16px;max-width:1280px;margin:0 auto}
 .menu-row .pr{font-weight:800;color:var(--accent);white-space:nowrap}
 .menu-row.off{opacity:.55}
 .menu-row .acts{display:flex;gap:6px}
+
+/* printer status */
+#printerStatus.ok{color:var(--ok);font-weight:700}
+#printerStatus.warn{color:var(--danger);font-weight:700}

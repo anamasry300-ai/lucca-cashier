@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.1.0">
+<link rel="stylesheet" href="app.css?v=1.1.1">
 </head>
 <body>
 
@@ -131,7 +131,11 @@
                     <option value="80">٨٠ مم</option>
                 </select>
             </label>
-            <p class="muted">الطباعة من المتصفح مباشرة. لو الطابعة مش متصلة، الفاتورة بتتسجل عادي ويمكن طبعها بعدين من التقرير.</p>
+            <div class="row-actions">
+                <button class="btn" id="btnConnectPrinter" type="button">🔌 توصيل الطابعة الحرارية (USB)</button>
+            </div>
+            <p class="muted" id="printerStatus">الطابعة: غير متوصلة</p>
+            <p class="muted">الطباعة الحرارية مباشرة على الطابعة (ESC/POS). لو الطابعة مش متوصلة، الفاتورة بتتسجل عادي ويمكن طبعها بعدين من التقرير.</p>
         </div>
 
         <div class="card">
@@ -189,7 +193,8 @@
     <div class="modal-card receipt-card">
         <div id="receiptPrint" class="receipt"></div>
         <div class="modal-actions">
-            <button class="btn" id="btnPrintReceipt" type="button">🖨️ طباعة</button>
+            <button class="btn" id="btnThermalPrint" type="button">🖨️ طباعة حرارية</button>
+            <button class="btn ghost" id="btnPrintReceipt" type="button">طباعة من المتصفح</button>
             <button class="btn ghost" id="btnCloseReceipt" type="button">تمام</button>
         </div>
     </div>
@@ -222,9 +227,10 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="menu.js?v=1.1.0"></script>
-<script src="db.js?v=1.1.0"></script>
-<script src="services.js?v=1.1.0"></script>
-<script src="app.js?v=1.1.0"></script>
+<script src="menu.js?v=1.1.1"></script>
+<script src="db.js?v=1.1.1"></script>
+<script src="services.js?v=1.1.1"></script>
+<script src="printer.js?v=1.1.1"></script>
+<script src="app.js?v=1.1.1"></script>
 </body>
 </html>

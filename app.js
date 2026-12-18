@@ -281,6 +281,9 @@
             state.lastReceipt = result;
             showReceipt(result);
             state.order = null;
+            state.printerWidth = await S.settings.get('printerWidth', 80);
+            await initPrinter();
+
             await renderTables();
             toast('تم تسجيل الدفع ✓', 'ok');
         } catch (e) {
@@ -339,6 +342,78 @@
             }
         } catch (e) {
             toast('الطباعة مش متاحة دلوقتي — الفاتورة متسجلة، تقدر تطبعها بعدين', 'error');
+        }
+    }
+
+    // ================== الطباعة الحرارية ==================
+    function printerEl() { return $('#printerStatus'); }
+
+    function setPrinterStatus(name, ok) {
+        const e = printerEl();
+        if (!e) return;
+        e.textContent = ok ? ('الطابعة: متوصلة — ' + (name || 'طابعة')) : 'الطابعة: غير متوصلة';
+        e.className = ok ? 'muted ok' : 'muted warn';
+    }
+
+    async function initPrinter() {
+        if (!window.LuccaPrinter || !LuccaPrinter.supported()) {
+            setPrinterStatus('', false);
+            const e = printerEl();
+            if (e) e.textContent = 'الطابعة الحرارية: المتصفح ده مش بيدعم USB (استخدم Chrome/Edge على الكمبيوتر)';
+            return;
+        }
+        const re = await LuccaPrinter.usb.reconnect();
+        if (re) setPrinterStatus(re.name, true);
+    }
+
+    async function connectPrinter() {
+        try {
+            const info = await LuccaPrinter.usb.connect();
+            setPrinterStatus(info.name, true);
+            toast('تم توصيل الطابعة: ' + info.name, 'ok');
+        } catch (e) {
+            if (e && e.name === 'NotFoundError') { toast('مفيش طابعة اتختارت', 'error'); return; }
+            toast(e.message || 'تعذر توصيل الطابعة', 'error');
+        }
+    }
+
+    function receiptPayload(result) {
+        return {
+            order: result.order,
+            items: result.items || [],
+            widthMm: Number(state.printerWidth || 80),
+            cafe: {
+                name: 'LUCCA',
+                sub: 'SPECIALTY COFFEE',
+                address: state.cafeAddress || '',
+                phone: state.cafePhone || '',
+                footer: state.cafeFooter || ''
+            }
+        };
+    }
+
+    /**
+     * الطباعة الحرارية. الفاتورة متسجلة قبلها أصلاً — أي فشل هنا مش بيضيّع
+     * أي بيانات، وبيتم عرض رسالة واضحة وإمكانية إعادة الطباعة من التقرير.
+     */
+    async function thermalPrint(result) {
+        const payload = receiptPayload(result || state.lastReceipt);
+        if (!payload.order) { toast('مفيش فاتورة للطباعة', 'error'); return; }
+        const btn = $('#btnThermalPrint');
+        if (btn) { btn.disabled = true; btn.textContent = 'جاري الطباعة…'; }
+        try {
+            const res = await LuccaPrinter.printReceipt(payload, { widthDots: payload.widthMm === 58 ? 384 : 576 });
+            await S.order.markPrinted(payload.order.id);
+            toast('تمت الطباعة على الطابعة الحرارية ✓', 'ok');
+            setPrinterStatus('', true);
+            return res;
+        } catch (e) {
+            // مهم: مفيش نجاح كاذب. الفاتورة متسجلة، بس الطباعة فشلت.
+            toast('الطباعة فشلت: ' + (e.message || e) + ' — الفاتورة متسجلة، تقدر تعيد الطباعة من التقرير', 'error');
+            setPrinterStatus('', false);
+            if (window.LuccaDiag && LuccaDiag.record) LuccaDiag.record('thermal-print-failed', e.message || String(e));
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = '🖨️ طباعة حرارية'; }
         }
     }
 
@@ -597,6 +672,8 @@
         });
         $('#cashReceived').oninput = updateChange;
         $('#payConfirm').onclick = confirmPay;
+        $('#btnThermalPrint').onclick = () => thermalPrint(state.lastReceipt);
+        $('#btnConnectPrinter').onclick = connectPrinter;
         $('#btnPrintReceipt').onclick = printReceipt;
         $('#btnCloseReceipt').onclick = () => { $('#receiptModal').hidden = true; };
 
@@ -644,7 +721,7 @@
         };
         $('#cashierName').onchange = (e) => S.settings.set('cashierName', e.target.value);
         $('#syncEndpoint').onchange = (e) => S.settings.set('syncEndpoint', e.target.value);
-        $('#printerWidth').onchange = (e) => S.settings.set('printerWidth', e.target.value);
+        $('#printerWidth').onchange = async (e) => { state.printerWidth = e.target.value; await S.settings.set('printerWidth', e.target.value); };
 
         window.addEventListener('online', refreshPills);
         window.addEventListener('offline', refreshPills);
