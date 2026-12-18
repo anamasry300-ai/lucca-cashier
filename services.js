@@ -141,12 +141,30 @@
             return Repo.getOrder(orderId);
         },
 
-        async setDiscount(orderId, amount) {
+        /** خصم الطلب: {type:'amount'|'percent', value} أو رقم (مبلغ). */
+        async setDiscount(orderId, input) {
             const order = await Repo.getOrder(orderId);
             if (!order) fail('الطلب غير موجود');
             if (order.status !== 'open') fail('الطلب مقفول');
-            const d = validate.discount(amount, order.subtotal || 0);
-            await Repo.setDiscount(orderId, d);
+            const type = (input && input.type === 'percent') ? 'percent' : 'amount';
+            const value = Number(input && input.value != null ? input.value : input) || 0;
+            if (value < 0) fail('الخصم غير صالح');
+            if (type === 'percent' && value > 100) fail('النسبة لازم تكون من 0 لـ 100');
+            if (type === 'amount' && value > (order.subtotal || 0)) fail('الخصم أكبر من إجمالي الطلب');
+            await Repo.setDiscount(orderId, { type: type, value: value });
+            return Repo.getOrder(orderId);
+        },
+
+        /** خصم على صنف واحد. */
+        async setItemDiscount(orderId, itemId, input) {
+            const order = await Repo.getOrder(orderId);
+            if (!order) fail('الطلب غير موجود');
+            if (order.status !== 'open') fail('الطلب مقفول');
+            const type = (input && input.type === 'percent') ? 'percent' : 'amount';
+            const value = Number(input && input.value != null ? input.value : input) || 0;
+            if (value < 0) fail('الخصم غير صالح');
+            if (type === 'percent' && value > 100) fail('النسبة لازم تكون من 0 لـ 100');
+            await Repo.setItemDiscount(orderId, itemId, { type: type, value: value });
             return Repo.getOrder(orderId);
         },
 
@@ -177,11 +195,13 @@
 
             const total = validate.money(order.total, 'إجمالي الطلب');
             const remaining = Math.max(0, Math.round((total - (order.paidTotal || 0)) * 100) / 100);
-            if (remaining <= 0) fail('الطلب مسدد بالكامل');
+            // طلب إجماليه صفر (خصم ١٠٠٪) بيتقفل من غير تحصيل
+            const freeOrder = total <= 0.001 && (Number(order.paidTotal) || 0) <= 0.001;
+            if (remaining <= 0 && !freeOrder) fail('الطلب مسدد بالكامل');
 
             const wantsAll = amount == null || amount === '';
-            const value = wantsAll ? remaining : validate.money(amount, 'المبلغ المدفوع');
-            if (!(value > 0)) fail('المبلغ لازم يكون أكبر من صفر');
+            const value = freeOrder ? 0 : (wantsAll ? remaining : validate.money(amount, 'المبلغ المدفوع'));
+            if (!(value > 0) && !freeOrder) fail('المبلغ لازم يكون أكبر من صفر');
 
             let rec = null;
             if (m === 'cash' && received != null && received !== '') {
@@ -201,7 +221,7 @@
          * amount = null → استرداد كل المدفوع.
          */
         async refund(orderId, amount, method, reason) {
-            guardManager();
+            guardSupervisor();
             const why = String(reason || '').trim();
             if (why.length < 3) fail('اكتب سبب الاسترداد (٣ حروف على الأقل)');
             const order = await Repo.getOrder(orderId);
@@ -223,7 +243,7 @@
         },
 
         async void(orderId, reason) {
-            guardManager();
+            guardSupervisor();
             const order = await Repo.getOrder(orderId);
             if (!order) fail('الطلب غير موجود');
             if (order.status === 'settled') fail('الطلب مدفوع — الإلغاء ممنوع، لازم استرداد');
@@ -247,6 +267,11 @@
         return Auth.requireManager();
     }
 
+    function guardSupervisor() {
+        if (!Auth) fail('نظام الدخول مش محمّل');
+        return Auth.requireSupervisor();
+    }
+
     const UsersService = {
         async list() {
             guardManager();
@@ -260,11 +285,11 @@
             guardManager();
             const n = String(name || '').trim();
             if (n.length < 2) fail('اكتب اسم صحيح (حرفين على الأقل)');
-            if (!['cashier', 'manager'].includes(role)) fail('اختار دور صحيح');
+            if (!['cashier', 'supervisor', 'manager'].includes(role)) fail('اختار دور صحيح');
             if (!/^\d{4,8}$/.test(String(pin || ''))) fail('الكود لازم من ٤ لـ ٨ أرقام');
             if (Auth.isWeakPin(pin)) fail('الكود ده سهل جداً — اختار كود مش متكرر ولا متسلسل (زي ٢٧٤٨)');
             const existing = await Repo.findUserByName(n);
-            if (existing) fail('فيه مستخدم بنفس الاسم');
+            if (existing) fail('فيه مستخدم بنفس الاسم — استخدم تعديل بدل ما تضيف حساب مكرر');
             const user = {
                 id: 'u-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
                 name: n,
@@ -293,11 +318,53 @@
         async resetPin(id, pin) {
             guardManager();
             if (!/^\d{4,8}$/.test(String(pin || ''))) fail('الكود لازم من ٤ لـ ٨ أرقام');
+            if (Auth.isWeakPin(pin)) fail('الكود ده سهل جداً — اختار كود مش متكرر ولا متسلسل (زي ٢٧٤٨)');
             const users = await Repo.listUsers();
             const u = users.find((x) => x.id === id);
             if (!u) fail('المستخدم غير موجود');
             u.pin = await Auth.makePinRecord(pin);
             await Repo.saveUser(u);
+            await Repo.auditLog('user.reset_pin', { id: u.id, name: u.name }, actorInfo());
+            return true;
+        },
+
+        /** تعديل الاسم والدور — المدير بس. بيمنع التكرار والاسم الفاضي. */
+        async update(id, { name, role }) {
+            const me = guardManager();
+            const users = await Repo.listUsers();
+            const u = users.find((x) => x.id === id);
+            if (!u) fail('المستخدم غير موجود');
+            if (name != null) {
+                const n = String(name).trim();
+                if (n.length < 2) fail('اكتب اسم صحيح (حرفين على الأقل)');
+                const clash = users.find((x) => x.id !== id && String(x.name || '').trim().toLowerCase() === n.toLowerCase());
+                if (clash) fail('فيه مستخدم بنفس الاسم');
+                u.name = n;
+            }
+            if (role != null) {
+                if (!['cashier', 'supervisor', 'manager'].includes(role)) fail('اختار دور صحيح');
+                if (u.role === 'manager' && role !== 'manager') {
+                    const managers = users.filter((x) => x.role === 'manager' && x.active !== false);
+                    if (managers.length <= 1) fail('لازم يفضل مدير واحد على الأقل');
+                }
+                u.role = role;
+            }
+            await Repo.saveUser(u);
+            if (u.id === me.userId) await Auth.refreshRole(u.role);
+            await Repo.auditLog('user.update', { id: u.id, name: u.name, role: u.role }, actorInfo());
+            return { id: u.id, name: u.name, role: u.role, active: u.active !== false };
+        },
+
+        /** حذف حساب مكرر — المدير بس، ومش ممكن تحذف نفسك أو آخر مدير. */
+        async remove(id) {
+            const me = guardManager();
+            if (id === me.userId) fail('مش ممكن تحذف حسابك انت');
+            const users = await Repo.listUsers();
+            const u = users.find((x) => x.id === id);
+            if (!u) fail('المستخدم غير موجود');
+            if (u.role === 'manager' && users.filter((x) => x.role === 'manager').length <= 1) fail('لازم يفضل مدير واحد على الأقل');
+            await Repo.deleteUser(id);
+            await Repo.auditLog('user.delete', { id: u.id, name: u.name }, actorInfo());
             return true;
         }
     };
@@ -567,7 +634,7 @@
     // ================= التقارير =================
     const ReportService = {
         async today() {
-            guardManager();
+            guardSupervisor();
             const r = await Repo.dayReport();
             const rawSum = r.payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
             if (Math.abs(r.total + r.excessDelta - rawSum) > 0.005) {
@@ -577,27 +644,27 @@
         },
         /** تقرير مدى بالأيام: days = عدد الأيام للخلف (0 = النهاردة، 1 = من امبارح للنهاردة). */
         async range(fromDay, toDay) {
-            guardManager();
+            guardSupervisor();
             return Repo.rangeReport(fromDay, toDay);
         },
 
         /** أكثر الأصناف مبيعاً في مدى. */
         async topProducts(fromDay, toDay, n) {
-            guardManager();
+            guardSupervisor();
             const r = await Repo.rangeReport(fromDay, toDay);
             return r.products.slice(0, n || 5);
         },
 
         /** متوسط الفاتورة في مدى. */
         async avgTicket(fromDay, toDay) {
-            guardManager();
+            guardSupervisor();
             const r = await Repo.rangeReport(fromDay, toDay);
             return { avgTicket: r.avgTicket, invoices: r.settledCount, total: r.total };
         },
 
         /** توزيع طرق الدفع في مدى. */
         async paymentMix(fromDay, toDay) {
-            guardManager();
+            guardSupervisor();
             const r = await Repo.rangeReport(fromDay, toDay);
             const total = r.total || 0;
             const pct = (v) => (total > 0 ? Math.round((v / total) * 1000) / 10 : 0);
@@ -635,6 +702,8 @@
                 lines.push([global.LuccaFormat.dateTime(p.paidAt), p.orderNumber || '', p.method, p.amount]);
             });
             lines.push(['', '', 'الإجمالي', report.total]);
+            if (report.discountTotal) lines.push(['', '', 'إجمالي الخصومات', report.discountTotal]);
+            if (report.grossTotal) lines.push(['', '', 'قبل الخصم', report.grossTotal]);
             return '\uFEFF' + lines.map((l) => l.map((c) => '"' + global.LuccaFormat.digits(c).replace(/"/g, '""') + '"').join(',')).join('\n');
         }
     };

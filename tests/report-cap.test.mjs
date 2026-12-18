@@ -29,6 +29,7 @@ before(async () => {
   window.LuccaAuth = {
     requireLogin: () => ({ userId: 'test', role: 'manager' }),
     requireManager: () => ({ userId: 'test', role: 'manager' }),
+    requireSupervisor: () => ({ userId: 'test', role: 'manager' }),
     currentUser: () => ({ userId: 'test', role: 'manager' }),
     role: () => 'manager', isManager: () => true, touch: () => {}, onIdleLock: () => {}
   };

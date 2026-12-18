@@ -151,7 +151,7 @@
         state.activeCategory = state.activeCategory || (state.categories[0] && state.categories[0].id);
         $('#orderTitle').textContent = order.tableId != null ? ('طاولة ' + order.tableId) : (order.type === 'delivery' ? 'دليفري' : 'تيك أواي');
         $('#cartTable').textContent = order.orderNumber;
-        $('#discountInput').value = order.discount || 0;
+        state.discountDirty = false;
         renderProducts();
         renderPopular();
         renderCart();
@@ -166,9 +166,22 @@
         const wrap = $('#catTabs');
         wrap.innerHTML = '';
         state.categories.forEach((c) => {
-            const b = el('button', 'cat-tab' + (state.activeCategory === c.id ? ' active' : ''), (c.icon || '') + ' ' + c.title);
+            const b = el('button', 'cat-tab' + (state.activeCategory === c.id ? ' active' : ''));
             b.type = 'button';
-            b.onclick = () => { state.activeCategory = c.id; renderCategories(); renderProducts(); };
+            b.title = c.title;
+            b.appendChild(el('span', 'cat-icon', c.icon || '•'));
+            b.appendChild(el('span', 'cat-name', c.title));
+            b.onclick = () => {
+                state.activeCategory = c.id;
+                state.search = '';
+                const sb = $('#searchBox');
+                if (sb) sb.value = '';
+                renderCategories();
+                renderProducts();
+                const grid = $('#productsGrid');
+                if (grid) grid.scrollTop = 0;
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            };
             wrap.appendChild(b);
         });
     }
@@ -299,6 +312,7 @@
         $('#cartCount').textContent = items.reduce((s, i) => s + i.qty, 0) + ' صنف';
         $('#cartSubtotal').textContent = money(order.subtotal);
         $('#cartTotal').textContent = money(order.total);
+        renderDiscountControls(order);
         const barCount = $('#cartBarCount');
         const barTotal = $('#cartBarTotal');
         if (barCount) barCount.textContent = items.reduce((s2, i) => s2 + i.qty, 0) + ' صنف';
@@ -321,7 +335,14 @@
             const row = el('div', 'cart-item');
             const left = el('div');
             left.appendChild(el('div', 'name', it.name));
-            left.appendChild(el('div', 'price', money(it.price) + ' × ' + it.qty));
+            const line = Math.round((Number(it.price) || 0) * (Number(it.qty) || 0) * 100) / 100;
+            const itemDisc = Math.min(Number(it.discount) || 0, line);
+            const priceText = money(it.price) + ' × ' + it.qty + (itemDisc > 0 ? (' − خصم ' + money(itemDisc)) : '');
+            left.appendChild(el('div', 'price', priceText));
+            const discBtn = el('button', 'item-discount', it.discountValue ? ('٪ ' + F.number(it.discountValue) + (it.discountType === 'percent' ? '٪' : '')) : '٪ خصم');
+            discBtn.type = 'button';
+            discBtn.onclick = () => openItemDiscount(it);
+            left.appendChild(discBtn);
             const qty = el('div', 'qty');
             const minus = el('button', null, '−');
             minus.type = 'button';
@@ -345,6 +366,115 @@
         });
     }
 
+    // ================== الخصم ==================
+    function discountUnitLabel(type) { return type === 'percent' ? '٪' : 'ج.م'; }
+
+    function renderDiscountControls(order) {
+        const input = $('#discountInput');
+        const unit = $('#discountUnit');
+        if (!input || !unit) return;
+        const type = order.discountType === 'percent' ? 'percent' : 'amount';
+        if (document.activeElement !== input) {
+            input.value = String(order.discountValue != null ? order.discountValue : (order.discount || 0));
+        }
+        unit.textContent = discountUnitLabel(type);
+        unit.classList.toggle('percent', type === 'percent');
+        const hint = $('#discountHint');
+        if (!hint) return;
+        const parts = [];
+        if (type === 'percent' && Number(order.discount) > 0) parts.push('الخصم = ' + money(order.discount));
+        if (Number(order.itemDiscount) > 0) parts.push('خصم الأصناف ' + money(order.itemDiscount));
+        if (Number(order.grossSubtotal || 0) > Number(order.subtotal || 0)) parts.push('قبل خصم الأصناف ' + money(order.grossSubtotal));
+        hint.hidden = !parts.length;
+        hint.textContent = parts.join(' · ');
+    }
+
+    let discountTimer = null;
+    let discountChain = Promise.resolve();
+
+    /** يطبّق الخصم المكتوب فورًا (مع تأخير بسيط) وبيرجع وعد يخلص لما الحفظ يخلص. */
+    function applyDiscountNow() {
+        if (!state.order) return Promise.resolve();
+        const raw = S.num.parse($('#discountInput').value || 0) || 0;
+        const type = state.order.discountType === 'percent' ? 'percent' : 'amount';
+        discountChain = discountChain.then(async () => {
+            try {
+                await S.order.setDiscount(state.order.id, { type: type, value: raw });
+                state.order = await DB.getOrder(state.order.id);
+                renderCart();
+            } catch (err) {
+                toast(err.message || 'الخصم مش صالح', 'error');
+                const fresh = await DB.getOrder(state.order.id);
+                state.order = fresh;
+                renderCart();
+            }
+        });
+        return discountChain;
+    }
+
+    function scheduleDiscount() {
+        clearTimeout(discountTimer);
+        discountTimer = setTimeout(() => { applyDiscountNow(); }, 350);
+    }
+
+    async function flushDiscount() {
+        clearTimeout(discountTimer);
+        if (state.discountDirty) {
+            state.discountDirty = false;
+            await applyDiscountNow();
+        }
+        await discountChain;
+    }
+
+    function toggleDiscountUnit() {
+        if (!state.order) return;
+        const next = state.order.discountType === 'percent' ? 'amount' : 'percent';
+        state.order = Object.assign({}, state.order, { discountType: next });
+        renderDiscountControls(state.order);
+        state.discountDirty = true;
+        scheduleDiscount();
+    }
+
+    // ================== خصم الصنف ==================
+    function openItemDiscount(item) {
+        if (!state.order) return;
+        state.itemDiscount = {
+            itemId: item.id,
+            type: item.discountType === 'percent' ? 'percent' : 'amount',
+            value: Number(item.discountValue != null ? item.discountValue : (item.discount || 0)) || 0
+        };
+        const line = Math.round((Number(item.price) || 0) * (Number(item.qty) || 0) * 100) / 100;
+        $('#itemDiscountName').textContent = item.name + ' · ' + money(line);
+        $('#itemDiscountInput').value = String(state.itemDiscount.value);
+        $('#itemDiscountUnit').textContent = discountUnitLabel(state.itemDiscount.type);
+        $('#itemDiscountHint').textContent = '';
+        $('#itemDiscountModal').hidden = false;
+    }
+
+    function itemDiscountHintText() {
+        const st = state.itemDiscount;
+        if (!st) return '';
+        const order = state.order;
+        const item = order && (order.items || []).find((x) => x.id === st.itemId);
+        if (!item) return '';
+        const line = Math.round((Number(item.price) || 0) * (Number(item.qty) || 0) * 100) / 100;
+        const raw = st.type === 'percent' ? (line * Math.min(st.value, 100)) / 100 : st.value;
+        const amount = Math.round(Math.min(Math.max(0, raw), line) * 100) / 100;
+        return 'الخصم = ' + money(amount) + ' · بعد الخصم ' + money(Math.round((line - amount) * 100) / 100);
+    }
+
+    async function saveItemDiscount(value) {
+        const st = state.itemDiscount;
+        if (!st || !state.order) return;
+        try {
+            await S.order.setItemDiscount(state.order.id, st.itemId, { type: st.type, value: value });
+            state.order = await DB.getOrder(state.order.id);
+            renderCart();
+            $('#itemDiscountModal').hidden = true;
+            toast('تم تطبيق خصم الصنف', 'ok');
+        } catch (err) { toast(err.message || 'الخصم مش صالح', 'error'); }
+    }
+
     // ================== الدفع ==================
     function payRemaining() {
         const o = state.order;
@@ -352,7 +482,8 @@
         return Math.max(0, Math.round(((o.total || 0) - (o.paidTotal || 0)) * 100) / 100);
     }
 
-    function openPay() {
+    async function openPay() {
+        await flushDiscount();
         const order = state.order;
         if (!order) return;
         if (!(order.items || []).length) { toast('ضيف أصناف الأول', 'error'); return; }
@@ -367,7 +498,10 @@
             paidLine.hidden = true;
         }
         $('#payAmount').value = String(remaining);
-        $('#payRemaining').textContent = 'المتبقي بعد الدفعة: ' + money(remaining);
+        $('#payAmount').disabled = !(remaining > 0);
+        $('#payRemaining').textContent = remaining > 0
+            ? ('المتبقي بعد الدفعة: ' + money(remaining))
+            : 'الإجمالي صفر (خصم كامل) — هيتقفل من غير تحصيل';
         $('#cashRow').hidden = true;
         $('#cashReceived').value = '';
         $('#changeDue').textContent = 'الباقي: 0 ' + CURRENCY;
@@ -391,8 +525,9 @@
         $('#payRemaining').className = 'pay-note';
         const btn = $('#payConfirm');
         if (state.pay.method) {
-            btn.textContent = rest > 0 ? 'تسجيل دفعة جزئية' : 'تأكيد الدفع';
-            btn.disabled = !(amount > 0);
+            const freeOrder = remaining <= 0 && Number(state.order.total || 0) <= 0;
+            btn.textContent = freeOrder ? 'تقفيل الطلب (خصم كامل)' : (rest > 0 ? 'تسجيل دفعة جزئية' : 'تأكيد الدفع');
+            btn.disabled = !(amount > 0) && !freeOrder;
         }
         if (state.pay.method === 'cash') {
             if (!state.pay.receivedTouched) {
@@ -435,8 +570,9 @@
         btn.disabled = true;
         btn.textContent = 'جاري التسجيل…';
         try {
-            const amount = S.num.parse($('#payAmount').value || 0);
-            const received = method === 'cash' ? S.num.parse($('#cashReceived').value || amount) : null;
+            const freeOrder = payRemaining() <= 0 && Number(state.order && state.order.total || 0) <= 0;
+            const amount = freeOrder ? 0 : S.num.parse($('#payAmount').value || 0);
+            const received = (method === 'cash' && !freeOrder) ? S.num.parse($('#cashReceived').value || amount) : null;
             const result = await S.order.pay(orderId, method, amount, received);
             if (!result.settled) {
                 // دفعة جزئية: إيصال بالمدفوع والمتبقي، والطلب بيفضل مفتوح
@@ -492,6 +628,7 @@
         try {
             const [order, payments] = await Promise.all([S.order.get(id), S.order.payments(id)]);
             if (!order || !(order.items || []).length) { toast('مفيش أصناف للطباعة', 'error'); return; }
+            toast('قصاصة الطلب = ورقة غير محاسبية فيها الأصناف بس، مش فاتورة', 'ok');
             showReceipt({ order, items: order.items, payments });
         } catch (e) { toast(e.message || 'تعذر فتح معاينة الطباعة', 'error'); }
     }
@@ -505,7 +642,8 @@
         refreshReceipt();
         const refundBtn = $('#btnRefund');
         if (refundBtn) {
-            const canRefund = A.isManager() && result && result.order && ['open','settled'].includes(result.order.status) && (result.order.paidTotal || 0) > 0;
+            const supervisor = A.isSupervisor ? A.isSupervisor() : A.isManager();
+            const canRefund = supervisor && result && result.order && ['open','settled'].includes(result.order.status) && (result.order.paidTotal || 0) > 0;
             refundBtn.hidden = !canRefund;
         }
         $('#receiptModal').hidden = false;
@@ -731,6 +869,7 @@
         kpis.appendChild(kpi('كاش', money(r.byMethod.cash || 0)));
         kpis.appendChild(kpi('فيزا', money(r.byMethod.card || 0)));
         kpis.appendChild(kpi('تحويل', money(r.byMethod.transfer || 0)));
+        kpis.appendChild(kpi('الخصومات', money(r.discountTotal || 0), r.grossTotal ? ('قبل الخصم ' + money(r.grossTotal)) : ''));
         kpis.appendChild(kpi('عدد الفواتير', F.number(r.orderCount), F.number(r.paymentCount) + ' عملية دفع'));
         kpis.appendChild(kpi('طلبات لسه مفتوحة', F.number(r.openCount), r.voidCount ? (F.number(r.voidCount) + ' ملغي') : ''));
         body.appendChild(kpis);
@@ -1032,14 +1171,20 @@
 
     function applyRole() {
         const isManager = A.isManager();
-        ['#btnMenu', '#btnReport', '#btnSettings', '#btnUsers', '#btnStock', '#btnBatman'].forEach((sel) => {
+        const isSupervisor = A.isSupervisor ? A.isSupervisor() : isManager;
+        ['#btnMenu', '#btnUsers', '#btnStock', '#btnBatman'].forEach((sel) => {
             const b = $(sel);
             if (b) b.classList.toggle('role-hide', !isManager);
+        });
+        // التقرير والإلغاء والاسترداد للمشرف والمدير
+        ['#btnReport', '#btnVoidOrder', '#btnRefund'].forEach((sel) => {
+            const b = $(sel);
+            if (b) b.classList.toggle('role-hide', !isSupervisor);
         });
         const pill = $('#userPill');
         if (pill) {
             const u = A.currentUser();
-            pill.textContent = u ? (u.name + (isManager ? ' · مدير' : ' · كاشير')) : '—';
+            pill.textContent = u ? (u.name + ' · ' + roleLabel(u.role)) : '—';
         }
     }
 
@@ -1147,6 +1292,10 @@
     }
 
     // ================== المستخدمين ==================
+    function roleLabel(role) {
+        return role === 'manager' ? 'مدير' : role === 'supervisor' ? 'مشرف' : 'كاشير';
+    }
+
     async function renderUsers() {
         const list = $('#usersList');
         if (!list) return;
@@ -1157,7 +1306,7 @@
             const row = el('div', 'menu-row' + (u.active ? '' : ' off'));
             const info = el('div', 'info');
             info.appendChild(el('div', 'nm', u.name));
-            info.appendChild(el('div', 'meta', u.role === 'manager' ? 'مدير' : 'كاشير'));
+            info.appendChild(el('div', 'meta', roleLabel(u.role) + (u.active ? '' : ' · موقوف')));
             row.appendChild(info);
             const acts = el('div', 'acts');
             const toggle = el('button', 'btn ghost small', u.active ? '⏸️ إيقاف' : '↩️ تنشيط');
@@ -1166,7 +1315,35 @@
                 try { await S.users.setActive(u.id, !u.active); await renderUsers(); toast('تم التحديث', 'ok'); }
                 catch (e) { toast(e.message, 'error'); }
             };
+            const edit = el('button', 'btn ghost small', '✏️ تعديل');
+            edit.type = 'button';
+            edit.onclick = async () => {
+                const name = prompt('اسم المستخدم:', u.name);
+                if (name == null) return;
+                const role = prompt('الدور: cashier أو supervisor أو manager', u.role);
+                if (role == null) return;
+                try { await S.users.update(u.id, { name: name, role: String(role).trim() }); await renderUsers(); toast('تم التعديل', 'ok'); }
+                catch (e) { toast(e.message, 'error'); }
+            };
+            const pin = el('button', 'btn ghost small', '🔑 كود جديد');
+            pin.type = 'button';
+            pin.onclick = async () => {
+                const value = prompt('كود جديد للمستخدم ' + u.name + ' (٤–٨ أرقام):');
+                if (!value) return;
+                try { await S.users.resetPin(u.id, value); toast('تم تغيير الكود', 'ok'); }
+                catch (e) { toast(e.message, 'error'); }
+            };
+            const del = el('button', 'btn ghost small', '🗑️ حذف');
+            del.type = 'button';
+            del.onclick = async () => {
+                if (!confirm('حذف حساب ' + u.name + ' نهائيًا؟')) return;
+                try { await S.users.remove(u.id); await renderUsers(); toast('تم الحذف', 'ok'); }
+                catch (e) { toast(e.message, 'error'); }
+            };
+            acts.appendChild(edit);
+            acts.appendChild(pin);
             acts.appendChild(toggle);
+            acts.appendChild(del);
             row.appendChild(acts);
             list.appendChild(row);
         });
@@ -1275,6 +1452,10 @@
         $('#btnLogout').onclick = () => { A.logout(); state.order = null; $('#navManager').classList.remove('open'); showAuth('login', 'تم الخروج'); };
         const moreBtn = $('#btnMore');
         if (moreBtn) moreBtn.onclick = (e) => { e.stopPropagation(); $('#navManager').classList.toggle('open'); };
+        // أي اختيار من القائمة بيقفلها فورًا عشان ما تغطّيش الشاشة
+        document.querySelectorAll('#navManager .btn').forEach((b) => {
+            b.addEventListener('click', () => { const nm = $('#navManager'); if (nm) nm.classList.remove('open'); });
+        });
         document.addEventListener('click', (e) => {
             const nm = $('#navManager');
             if (nm && nm.classList.contains('open') && !nm.contains(e.target) && e.target.id !== 'btnMore') nm.classList.remove('open');
@@ -1312,6 +1493,11 @@
         $('#btnPay').onclick = openPay;
         const payBar = $('#btnPayBar');
         if (payBar) payBar.onclick = openPay;
+        const cartInfo = $('#cartBarInfo');
+        if (cartInfo) cartInfo.onclick = () => {
+            const pane = document.querySelector('.cart-pane');
+            if (pane) { pane.classList.add('mobile-open'); const di = $('#discountInput'); if (di) di.focus(); }
+        };
         const cartSheet = $('#btnCartSheet');
         if (cartSheet) cartSheet.onclick = () => {
             const pane = document.querySelector('.cart-pane');
@@ -1355,14 +1541,34 @@
             showScreen('screen-tables');
         };
 
-        $('#discountInput').onchange = async (e) => {
-            if (!state.order) return;
-            try {
-                await S.order.setDiscount(state.order.id, S.num.parse(e.target.value) || 0);
-                state.order = await DB.getOrder(state.order.id);
-                renderCart();
-            } catch (err) { toast(err.message, 'error'); }
+        const discountInput = $('#discountInput');
+        if (discountInput) {
+            discountInput.oninput = () => { state.discountDirty = true; scheduleDiscount(); };
+            discountInput.onchange = () => { state.discountDirty = true; applyDiscountNow(); };
+            discountInput.onblur = () => { if (state.discountDirty) { state.discountDirty = false; applyDiscountNow(); } };
+            discountInput.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); discountInput.blur(); } };
+        }
+        const discountUnit = $('#discountUnit');
+        if (discountUnit) discountUnit.onclick = toggleDiscountUnit;
+        const itemDiscUnit = $('#itemDiscountUnit');
+        if (itemDiscUnit) itemDiscUnit.onclick = () => {
+            if (!state.itemDiscount) return;
+            state.itemDiscount.type = state.itemDiscount.type === 'percent' ? 'amount' : 'percent';
+            itemDiscUnit.textContent = discountUnitLabel(state.itemDiscount.type);
+            $('#itemDiscountHint').textContent = itemDiscountHintText();
         };
+        const itemDiscInput = $('#itemDiscountInput');
+        if (itemDiscInput) itemDiscInput.oninput = () => {
+            if (!state.itemDiscount) return;
+            state.itemDiscount.value = S.num.parse(itemDiscInput.value || 0) || 0;
+            $('#itemDiscountHint').textContent = itemDiscountHintText();
+        };
+        const itemDiscSave = $('#itemDiscountSave');
+        if (itemDiscSave) itemDiscSave.onclick = () => saveItemDiscount(state.itemDiscount ? state.itemDiscount.value : 0);
+        const itemDiscClear = $('#itemDiscountClear');
+        if (itemDiscClear) itemDiscClear.onclick = () => saveItemDiscount(0);
+        const itemDiscCancel = $('#itemDiscountCancel');
+        if (itemDiscCancel) itemDiscCancel.onclick = () => { $('#itemDiscountModal').hidden = true; state.itemDiscount = null; };
 
         $('#btnVoidOrder').onclick = async () => {
             if (!state.order) return;

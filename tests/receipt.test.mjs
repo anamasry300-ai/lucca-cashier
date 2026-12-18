@@ -61,3 +61,13 @@ test('shared currency output keeps Latin counts, fractions and the Arabic curren
   assert.equal(F.money('۱۵۰٫۲۵'),'150.25 ج.م');
   assert.equal(F.digits('مدفوع ٨٠ · ١ دفعة'),'مدفوع 80 · 1 دفعة');
 });
+
+test('الفاتورة بتوضح خصم الصنف وخصم النسبة', () => {
+  const withDiscounts = { ...order, subtotal:140, grossSubtotal:160, itemDiscount:20, discountType:'percent', discountValue:10, discount:14, total:126 };
+  const ar = R.html({ order: withDiscounts, items:[{ name:'V60', qty:2, price:80, discount:20, discountType:'percent', discountValue:25 }, { name:'V60', qty:1, price:80 }] });
+  assert.match(ar, /خصم أصناف/);
+  assert.match(ar, /الخصم \(?10%\)?/);
+  assert.match(ar, /−14 ج\.م/);
+  assert.match(ar, /126 ج\.م/);
+  assert.match(ar, /خصم أصناف 20 ج\.م \(25%\)/);
+});

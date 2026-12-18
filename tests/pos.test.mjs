@@ -29,6 +29,7 @@ before(async () => {
   window.LuccaAuth = {
     requireLogin: () => ({ userId: 'test', name: 'مدير الاختبار', role: 'manager' }),
     requireManager: () => ({ userId: 'test', name: 'مدير الاختبار', role: 'manager' }),
+    requireSupervisor: () => ({ userId: 'test', name: 'مدير الاختبار', role: 'manager' }),
     currentUser: () => ({ userId: 'test', name: 'مدير الاختبار', role: 'manager' }),
     role: () => 'manager',
     isManager: () => true,
@@ -112,4 +113,105 @@ test('المخزون: بيع بيخصم من المكوّنات', async () => {
   const after = (await S.inventory.list()).find((i) => i.id === ing.id);
   assert.ok(after.stock < 10, 'المخزون لازم يقل بعد البيع');
   assert.ok(Math.abs(after.stock - 9.98) < 0.001, 'الخصم لازم يكون ٠.٠٢ كجم');
+});
+
+// ===== الخصم: مبلغ، نسبة، صنف، ١٠٠٪، مع إلغاء صنف، مع دفع جزئي =====
+test('خصم مبلغ على الطلب بيظهر في الإجمالي وبيفضل محفوظ', async () => {
+  const S = window.LuccaServices;
+  const prods = await S.menu.products();
+  const o = await S.order.openForTable(7);
+  await S.order.addProduct(o.id, prods[0], null);
+  await S.order.addProduct(o.id, prods[0], null);
+  const before = await S.order.get(o.id);
+  await S.order.setDiscount(o.id, { type: 'amount', value: 10 });
+  const after = await S.order.get(o.id);
+  assert.equal(after.discountType, 'amount');
+  assert.equal(after.discount, 10);
+  assert.equal(after.total, before.subtotal - 10);
+});
+
+test('خصم نسبة بيتحسب من الإجمالي وبيتحدث لو الأصناف اتغيرت', async () => {
+  const S = window.LuccaServices;
+  const prods = await S.menu.products();
+  const o = await S.order.openForTable(8);
+  await S.order.addProduct(o.id, prods[0], null);
+  const price = prods[0].price;
+  await S.order.setDiscount(o.id, { type: 'percent', value: 10 });
+  let cur = await S.order.get(o.id);
+  assert.equal(cur.discount, Math.round(price * 10) / 100);
+  assert.equal(cur.total, price - Math.round(price * 10) / 100);
+  await S.order.addProduct(o.id, prods[0], null);
+  cur = await S.order.get(o.id);
+  assert.equal(cur.subtotal, price * 2);
+  assert.equal(cur.discount, Math.round(price * 2 * 10) / 100, 'النسبة بتتحدث مع تغيّر الإجمالي');
+  assert.equal(cur.total, price * 2 - Math.round(price * 2 * 10) / 100);
+});
+
+test('خصم على صنف بيقلل الإجمالي وبيظهر في الفاتورة', async () => {
+  const S = window.LuccaServices;
+  const prods = await S.menu.products();
+  const o = await S.order.openForTable(9);
+  await S.order.addProduct(o.id, prods[0], null);
+  const cur0 = await S.order.get(o.id);
+  const item = cur0.items[0];
+  await S.order.setItemDiscount(o.id, item.id, { type: 'amount', value: 20 });
+  const cur = await S.order.get(o.id);
+  assert.equal(cur.itemDiscount, 20);
+  assert.equal(cur.subtotal, prods[0].price - 20);
+  assert.equal(cur.items[0].discount, 20);
+});
+
+test('خصم ١٠٠٪ بيقفل الطلب من غير تحصيل', async () => {
+  const S = window.LuccaServices;
+  const prods = await S.menu.products();
+  const o = await S.order.openForTable(10);
+  await S.order.addProduct(o.id, prods[0], null);
+  await S.order.setDiscount(o.id, { type: 'percent', value: 100 });
+  let cur = await S.order.get(o.id);
+  assert.equal(cur.total, 0);
+  const res = await S.order.pay(o.id, 'cash', 0, null);
+  cur = await S.order.get(o.id);
+  assert.equal(cur.status, 'settled');
+  assert.equal(cur.paidTotal, 0);
+  assert.equal(res.payment.amount, 0);
+});
+
+test('الخصم مش بينزل تحت المدفوع، وبيتقص على الإجمالي بعد إلغاء صنف', async () => {
+  const S = window.LuccaServices;
+  const prods = await S.menu.products();
+  const o = await S.order.openForTable(11);
+  await S.order.addProduct(o.id, prods[0], null);
+  await S.order.addProduct(o.id, prods[0], null);
+  await S.order.setDiscount(o.id, { type: 'amount', value: 100 });
+  const cur = await S.order.get(o.id);
+  await S.order.changeQty(o.id, cur.items[0].id, -1);
+  const after = await S.order.get(o.id);
+  assert.equal(after.subtotal, prods[0].price);
+  assert.equal(after.discount, prods[0].price, 'الخصم بيتقص على الإجمالي الجديد');
+  assert.equal(after.total, 0);
+  await S.order.addProduct(o.id, prods[0], null);
+  const back = await S.order.get(o.id);
+  assert.equal(back.subtotal, prods[0].price * 2);
+  assert.equal(back.discountValue, 100, 'قيمة الخصم المكتوبة بتفضل زي ما هي');
+  assert.equal(back.discount, 100);
+  assert.equal(back.total, prods[0].price * 2 - 100);
+});
+
+test('خصم مع دفع جزئي: المتبقي بيتحسب من الإجمالي بعد الخصم', async () => {
+  const S = window.LuccaServices;
+  const prods = await S.menu.products();
+  const o = await S.order.openForTable(12);
+  await S.order.addProduct(o.id, prods[0], null);
+  const price = prods[0].price;
+  await S.order.setDiscount(o.id, { type: 'amount', value: 20 });
+  await S.order.pay(o.id, 'cash', 30, null);
+  let cur = await S.order.get(o.id);
+  assert.equal(cur.total, price - 20);
+  assert.equal(cur.paidTotal, 30);
+  assert.equal(cur.status, 'open');
+  await assert.rejects(() => S.order.setDiscount(o.id, { type: 'amount', value: price }), /أكبر من المسموح/);
+  await S.order.setDiscount(o.id, { type: 'amount', value: price - 30 });
+  cur = await S.order.get(o.id);
+  assert.equal(cur.total, 30);
+  assert.equal(cur.paidTotal, 30);
 });

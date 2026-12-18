@@ -3,7 +3,7 @@
  * ---------------------------------------------------------------
  * - كود/PIN لكل مستخدم، متخزن مشفّر (PBKDF2-SHA256 + salt) — مفيش كود
  *   بيتخزن كنص صريح في أي مكان.
- * - دورين: manager (كل حاجة) و cashier (يبيع بس).
+ * - تلات أدوار: manager (كل حاجة) و supervisor (بيع + إلغاء/استرداد/تقرير) و cashier (يبيع بس).
  * - جلسة مفتوحة على الجهاز + قفل تلقائي بعد خمول (المدة من الإعدادات).
  * - كل الحركات المهمة بتتسجل باسم المستخدم الحالي.
  */
@@ -82,6 +82,19 @@
     function role() { return current ? current.role : null; }
 
     function isManager() { return role() === 'manager'; }
+
+    /** المشرف: كل حاجة الكاشير + الإلغاء والاسترداد والتقرير. */
+    function isSupervisor() { return role() === 'supervisor' || role() === 'manager'; }
+
+    function requireSupervisor() {
+        requireLogin();
+        if (!isSupervisor()) {
+            const err = new Error('الإجراء ده للمشرف أو المدير');
+            err.code = 'FORBIDDEN';
+            throw err;
+        }
+        return current;
+    }
 
     function requireLogin() {
         if (!current) {
@@ -163,6 +176,13 @@
         startIdleWatch();
     }
 
+    /** لو المدير عدّل دور نفسه — الجلسة تتحدث فورًا. */
+    function refreshRole(role) {
+        if (!current) return;
+        current = Object.assign({}, current, { role: role });
+        saveSession(current);
+    }
+
     function logout() {
         current = null;
         clearSession();
@@ -233,10 +253,13 @@
         createFirstManager,
         login,
         logout,
+        refreshRole,
         resume,
         currentUser,
         role,
         isManager,
+        isSupervisor,
+        requireSupervisor,
         isWeakPin,
         assertStrongPin,
         requireLogin,

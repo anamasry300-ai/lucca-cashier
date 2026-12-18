@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.9.3">
+<link rel="stylesheet" href="app.css?v=2.9.4">
 </head>
 <body>
 
@@ -71,15 +71,17 @@
         <div class="head-actions">
             <button class="btn danger ghost" id="btnVoidOrder" type="button">إلغاء الطلب</button>
         </div>
-        <button class="btn ghost" id="btnOrderReceipt" type="button">طباعة الطلب</button>
+        <button class="btn ghost" id="btnOrderReceipt" type="button">🧾 قصاصة الطلب</button>
     </div>
 
     <div class="order-layout">
         <div class="menu-pane">
-            <div id="popularRow" class="popular-row"></div>
-            <input type="search" id="searchBox" class="search" placeholder="ابحث عن صنف…" autocomplete="off">
-            <div id="catTabs" class="cat-tabs"></div>
-            <div id="productsGrid" class="products-grid"></div>
+            <nav id="catTabs" class="cat-rail" aria-label="التصنيفات"></nav>
+            <div class="menu-main">
+                <div id="popularRow" class="popular-row"></div>
+                <input type="search" id="searchBox" class="search" placeholder="ابحث عن صنف…" autocomplete="off">
+                <div id="productsGrid" class="products-grid"></div>
+            </div>
         </div>
 
         <aside class="cart-pane">
@@ -90,9 +92,13 @@
             <div id="cartItems" class="cart-items"></div>
             <div class="cart-totals">
                 <div class="row"><span>المجموع</span><span id="cartSubtotal">0 ج.م</span></div>
-                <div class="row"><span>خصم</span>
-                    <input type="number" id="discountInput" class="discount" min="0" step="1" value="0" inputmode="decimal">
+                <div class="row"><span>خصم الطلب</span>
+                    <span class="discount-field">
+                        <input type="number" id="discountInput" class="discount" min="0" step="0.5" value="0" inputmode="decimal" aria-label="قيمة الخصم">
+                        <button type="button" id="discountUnit" class="discount-unit" aria-label="نوع الخصم">ج.م</button>
+                    </span>
                 </div>
+                <div class="row discount-line" id="discountHint" hidden></div>
                 <div class="row total"><span>الإجمالي</span><span id="cartTotal">0 ج.م</span></div>
                 <div class="row paid-line" id="cartPaidLine" hidden></div>
             </div>
@@ -215,14 +221,15 @@
         </label>
         <label>الدور
             <select id="newUserRole">
-                <option value="cashier">كاشير — يفتح ويبيع بس</option>
-                <option value="manager">مدير — كل حاجة</option>
+                <option value="cashier">كاشير — يفتح ويبيع ويحصّل</option>
+                <option value="supervisor">مشرف — كاشير + خصم وإلغاء واسترداد وتقرير</option>
+                <option value="manager">مدير — كل حاجة + المستخدمين والإعدادات والمنيو</option>
             </select>
         </label>
         <div class="row-actions">
             <button class="btn" id="btnCreateUser" type="button">➕ إضافة</button>
         </div>
-        <p class="muted">الكود بيتخزن مشفّر — محدش يقدر يقرأه، لا في الشاشة ولا في النسخة الاحتياطية.</p>
+        <p class="muted">الكود بيتخزن مشفّر — محدش يقدر يقرأه، لا في الشاشة ولا في النسخة الاحتياطية. حساب واحد لكل موظف: عدّل الحساب الموجود بدل ما تضيف واحد تاني بنفس الاسم.</p>
     </div>
     <div id="usersList" class="menu-admin-list"></div>
 </section>
@@ -329,6 +336,23 @@
 </main>
 
 <!-- ============ مودال الدفع ============ -->
+<div class="modal" id="itemDiscountModal" hidden>
+    <div class="modal-card">
+        <h2>خصم على الصنف</h2>
+        <p class="muted" id="itemDiscountName"></p>
+        <div class="discount-field">
+            <input type="number" id="itemDiscountInput" class="discount" min="0" step="0.5" inputmode="decimal" aria-label="قيمة خصم الصنف">
+            <button type="button" id="itemDiscountUnit" class="discount-unit">ج.م</button>
+        </div>
+        <p class="pay-note" id="itemDiscountHint"></p>
+        <div class="modal-actions">
+            <button class="btn ghost" id="itemDiscountClear" type="button">شيل الخصم</button>
+            <button class="btn ghost" id="itemDiscountCancel" type="button">رجوع</button>
+            <button class="btn pay" id="itemDiscountSave" type="button">تطبيق</button>
+        </div>
+    </div>
+</div>
+
 <div class="modal" id="payModal" hidden>
     <div class="modal-card">
         <h2>الدفع</h2>
@@ -455,10 +479,10 @@
 </div>
 
 <div class="cart-bar" id="cartBar">
-    <div class="info">
+    <button class="info" id="cartBarInfo" type="button" aria-label="فتح السلة والخصم">
         <span class="l1" id="cartBarCount">0 صنف</span>
         <span class="l2" id="cartBarTotal">0 ج.م</span>
-    </div>
+    </button>
     <button class="btn ghost" id="btnCartSheet" type="button">🧾</button>
     <button class="btn pay" id="btnPayBar" type="button">دفع</button>
 </div>
@@ -466,17 +490,17 @@
 <div id="toast" class="toast" hidden></div>
 <div id="luccaPrintStage" class="lucca-print-stage" aria-hidden="true"></div>
 
-<script src="format.js?v=2.9.3"></script>
-<script src="menu.js?v=2.9.3"></script>
-<script src="db.js?v=2.9.3"></script>
-<script src="auth.js?v=2.9.3"></script>
-<script src="services.js?v=2.9.3"></script>
-<script src="printer.js?v=2.9.3"></script>
-<script src="stock.js?v=2.9.3"></script>
-<script src="batman.js?v=2.9.3"></script>
-<script src="sync.js?v=2.9.3"></script>
-<script src="vendor/qrcode.js?v=2.9.3"></script>
-<script src="receipt.js?v=2.9.3"></script>
-<script src="app.js?v=2.9.3"></script>
+<script src="format.js?v=2.9.4"></script>
+<script src="menu.js?v=2.9.4"></script>
+<script src="db.js?v=2.9.4"></script>
+<script src="auth.js?v=2.9.4"></script>
+<script src="services.js?v=2.9.4"></script>
+<script src="printer.js?v=2.9.4"></script>
+<script src="stock.js?v=2.9.4"></script>
+<script src="batman.js?v=2.9.4"></script>
+<script src="sync.js?v=2.9.4"></script>
+<script src="vendor/qrcode.js?v=2.9.4"></script>
+<script src="receipt.js?v=2.9.4"></script>
+<script src="app.js?v=2.9.4"></script>
 </body>
 </html>
