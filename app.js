@@ -377,6 +377,42 @@
         }
     }
 
+    /**
+     * صفحة تجربة: بتطبع إيصال وهمي عشان نتأكد إن الطابعة بتستقبل وتطبع صح،
+     * من غير ما نعمل أوردر حقيقي. مابتدخلش أي بيانات في التقارير.
+     */
+    async function testPrint() {
+        const demo = {
+            order: {
+                orderNumber: 'TEST-' + Date.now().toString().slice(-6),
+                tableId: null,
+                type: 'takeaway',
+                settledAt: new Date().toISOString(),
+                subtotal: 100,
+                discount: 0,
+                total: 100,
+                paymentMethod: 'cash',
+                change: 0
+            },
+            items: [
+                { name: 'صنف تجربة — قهوة', qty: 1, price: 60 },
+                { name: 'صنف تجربة — حلو', qty: 2, price: 20 }
+            ]
+        };
+        const btn = $('#btnTestPrint');
+        if (btn) { btn.disabled = true; btn.textContent = 'جاري الطباعة…'; }
+        try {
+            await LuccaPrinter.printReceipt(receiptPayload(demo), { widthDots: Number(state.printerWidth || 80) === 58 ? 384 : 576 });
+            setPrinterStatus('', true);
+            toast('صفحة التجربة اتبعتت للطابعة ✓', 'ok');
+        } catch (e) {
+            toast('الطباعة فشلت: ' + (e.message || e), 'error');
+            setPrinterStatus('', false);
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = '🧪 طباعة صفحة تجربة'; }
+        }
+    }
+
     function receiptPayload(result) {
         return {
             order: result.order,
@@ -674,6 +710,7 @@
         $('#payConfirm').onclick = confirmPay;
         $('#btnThermalPrint').onclick = () => thermalPrint(state.lastReceipt);
         $('#btnConnectPrinter').onclick = connectPrinter;
+        $('#btnTestPrint').onclick = testPrint;
         $('#btnPrintReceipt').onclick = printReceipt;
         $('#btnCloseReceipt').onclick = () => { $('#receiptModal').hidden = true; };
 
