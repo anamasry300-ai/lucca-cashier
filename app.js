@@ -1338,6 +1338,7 @@
     let recorder = null;
     let recChunks = [];
     let recTimer = null;
+    let recStartedAt = 0;
 
     async function voiceUrl() {
         const saved = await S.settings.get('voiceUrl', '');
@@ -1365,10 +1366,13 @@
                 btn.textContent = '🎤';
                 stream.getTracks().forEach((t) => t.stop());
                 const blob = new Blob(recChunks, { type: recChunks[0] ? recChunks[0].type : 'audio/webm' });
+                const ms = Date.now() - (recStartedAt || 0);
+                if (ms < 800) { toast('التسجيل قصير جداً — اضغط واتكلم', 'error'); return; }
                 if (blob.size > 8 * 1024 * 1024) { toast('التسجيل كبير — خليه أقصر', 'error'); return; }
                 await sendVoice(blob);
             };
             recorder.start();
+            recStartedAt = Date.now();
             btn.classList.add('recording');
             btn.textContent = '⏹';
             toast('بسجل… اضغط تاني عشان توقف (أقصى ٦٠ ثانية)', 'ok');
@@ -1392,7 +1396,7 @@
         btn.disabled = true;
         try {
             const text = await uploadVoice(blob);
-            if (!text) { toast('مسمعتش كلام واضح — جرّب تاني', 'error'); return; }
+            if (!text || text.replace(/[^\p{L}\p{N}]/gu, '').length < 3) { toast('مسمعتش كلام واضح — جرّب تاني', 'error'); return; }
             $('#batmanQ').value = text;
             await askBatman();
         } catch (e) {
