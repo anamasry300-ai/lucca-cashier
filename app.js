@@ -571,8 +571,13 @@
         document.head.appendChild(style);
     }
 
-    function launchPrint(content, paper) {
+    async function launchPrint(content, paper) {
         try {
+            // Let the self-hosted face settle before measuring the roll or opening the dialog.
+            if (document.fonts) {
+                const fonts = ['400','600','700'].map(w => document.fonts.load(w + ' 11pt "Lucca Plex"', 'الطباعة 0123456789'));
+                await Promise.race([Promise.allSettled(fonts), new Promise(resolve => setTimeout(resolve, 700))]);
+            }
             preparePrint(content, paper);
             window.print();
         } catch (e) {

@@ -1,3 +1,11 @@
+/* Local IBM Plex Sans Arabic, OFL-1.1. Arabic and Latin subsets. */
+@font-face{font-family:'Lucca Plex';font-style:normal;font-weight:400;font-display:swap;src:url('fonts/ibm-plex-sans-arabic-arabic-400-normal.woff2') format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+0870-08FF,U+200C-200F,U+FB50-FDFF,U+FE70-FEFF}
+@font-face{font-family:'Lucca Plex';font-style:normal;font-weight:400;font-display:swap;src:url('fonts/ibm-plex-sans-arabic-latin-400-normal.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+2000-200B,U+2010-206F,U+2122,U+2212}
+@font-face{font-family:'Lucca Plex';font-style:normal;font-weight:600;font-display:swap;src:url('fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2') format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+0870-08FF,U+200C-200F,U+FB50-FDFF,U+FE70-FEFF}
+@font-face{font-family:'Lucca Plex';font-style:normal;font-weight:600;font-display:swap;src:url('fonts/ibm-plex-sans-arabic-latin-600-normal.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+2000-200B,U+2010-206F,U+2122,U+2212}
+@font-face{font-family:'Lucca Plex';font-style:normal;font-weight:700;font-display:swap;src:url('fonts/ibm-plex-sans-arabic-arabic-700-normal.woff2') format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+0870-08FF,U+200C-200F,U+FB50-FDFF,U+FE70-FEFF}
+@font-face{font-family:'Lucca Plex';font-style:normal;font-weight:700;font-display:swap;src:url('fonts/ibm-plex-sans-arabic-latin-700-normal.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+2000-200B,U+2010-206F,U+2122,U+2212}
+
 /* ============================================================
    لوكا كاشير — التصميم
    اتجاه بصري: هادي، دافئ، مسافات واسعة، أزرار كبيرة للمس.
@@ -32,7 +40,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;padding:0}
 body{
-  font-family:"Segoe UI","Noto Kufi Arabic",Tahoma,system-ui,sans-serif;
+  font-family:'Lucca Plex','Segoe UI',Tahoma,system-ui,sans-serif;
   background:var(--bg);color:var(--ink);font-size:17px;line-height:1.55;
   padding-bottom:env(safe-area-inset-bottom);
   -webkit-font-smoothing:antialiased;
@@ -496,37 +504,45 @@ body.bm-open .bm-fab{display:none;}
 .receipt-controls select{min-height:40px;padding:4px 7px}
 .receipt-settings{margin-block:12px}
 .receipt-settings label{margin-block:8px}
-.r-paper{width:100%;max-width:72mm;margin-inline:auto;color:#000;background:#fff;font:400 9pt/1.4 Tahoma,Arial,sans-serif;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.r-paper{width:100%;max-width:72mm;margin-inline:auto;color:#000;background:#fff;font:400 11pt/1.35 'Lucca Plex',Tahoma,Arial,sans-serif;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .r-head{text-align:center;padding-bottom:2.5mm;border-bottom:1px solid #000;break-inside:avoid}
 .r-brand{display:block;width:41mm;height:9mm;margin:0 auto 1mm;fill:#000}
 .r-specialty{font-size:7pt;letter-spacing:1.6px;font-weight:600}
 .r-tagline{font-size:7.5pt;margin:0.7mm 0 1.3mm}
-.r-contact{font-size:8pt}
+.r-contact{font-size:9.5pt;line-height:1.4}
 .r-demo{margin-top:2mm;text-align:center;border:1px dotted #000;font-size:7.5pt;padding:.6mm}
-.r-identity{display:flex;justify-content:space-between;gap:5px;align-items:center;border-bottom:1px solid #000;padding:2mm 0;font-weight:700;font-size:11pt}
-.r-meta{padding:1.6mm 0 2mm;break-inside:avoid}
-.r-row{display:flex;align-items:baseline;justify-content:space-between;gap:1.8mm;margin-block:.65mm}
+.r-identity{display:flex;justify-content:space-between;gap:5px;align-items:center;border-bottom:1px solid #000;padding:2.5mm 0;font-weight:600;font-size:11pt}
+.r-identity bdi{font-size:10pt;font-weight:700;white-space:nowrap}
+.r-meta{padding:2mm 0 2.8mm;break-inside:avoid}
+.r-row{display:flex;align-items:baseline;justify-content:space-between;gap:1.8mm;margin-block:.95mm}
+.r-row > span{font-size:9.5pt;color:#282828}
+.r-row > bdi{font-size:11pt;font-weight:600}
 .r-row bdi{text-align:end}
-.r-items{width:100%;table-layout:fixed;border-collapse:collapse;font-size:8.5pt;line-height:1.35}
-.r-items th,.r-items td{padding:1.2mm .55mm;vertical-align:top;text-align:start}
+.r-items{width:100%;table-layout:fixed;border-collapse:collapse;font-size:10.5pt;line-height:1.35}
+.r-items th,.r-items td{padding:1.55mm .55mm;vertical-align:top;text-align:start}
 .r-calc{display:inline-flex;align-items:center;gap:.7mm;white-space:nowrap}
-.r-items th{font-size:7.8pt;border-block:1px solid #000;font-weight:600}
-.r-items td{border-bottom:1px dotted #444}
+.r-items th{font-size:9pt;border-block:1px solid #000;font-weight:600}
+.r-items td{border-bottom:0.5pt solid #777}
 .r-items :is(th,td):last-child{text-align:end}
 .r-items tr{break-inside:avoid}
 .r-items tbody tr:last-child td{border-bottom:1px solid #000}
-.r-totals{padding-top:1mm;break-inside:avoid}
-.r-grand{padding:.7mm 0;border-block:1px solid #000;font-weight:700;font-size:13pt;margin:1.2mm 0}
+.r-totals{padding-top:1.5mm;break-inside:avoid}
+.r-grand{padding:1.2mm 0;border-block:1px solid #000;margin:1.7mm 0}
+.r-grand > span,.r-grand > bdi{font-size:16pt;font-weight:700;color:#000}
+.r-due > bdi{font-weight:700}
 .r-due{font-weight:700}
-.r-scan{display:flex;justify-content:center;align-items:center;gap:2mm;padding:1.5mm 0;border-bottom:1px dotted #444;break-inside:avoid;font-size:7.8pt}
+.r-scan{display:flex;justify-content:center;align-items:center;gap:2.5mm;padding:2mm 0;border-bottom:0.5pt solid #777;break-inside:avoid;font-size:9pt}
 .r-qr{flex:0 0 25mm;height:25mm;width:25mm;display:block}
-.r-foot{text-align:center;font-size:8pt;padding:1.6mm 0 .2mm;break-inside:avoid}
+.r-foot{text-align:center;font-size:9pt;padding:1.9mm 0 .2mm;break-inside:avoid}
 .r-foot strong{display:block;font-size:9pt;margin-bottom:.6mm}
 .lucca-print-stage{display:none}
 .lucca-printing .lucca-print-stage{display:block;position:absolute;inset-inline-start:-20000px;inset-block-start:0;width:80mm;box-sizing:border-box}
 .lucca-printing .lucca-print-stage[data-paper="58"]{width:58mm}
 .lucca-print-stage[data-paper="58"] .r-paper{max-width:50mm;font-size:8pt}
-.lucca-print-stage[data-paper="58"] .r-items{font-size:7.2pt}
+.lucca-print-stage[data-paper="58"] .r-items{font-size:8pt}
+.lucca-print-stage[data-paper="58"] .r-row > span,.lucca-print-stage[data-paper="58"] .r-items th{font-size:8pt}
+.lucca-print-stage[data-paper="58"] .r-row > bdi,.lucca-print-stage[data-paper="58"] .r-identity,.lucca-print-stage[data-paper="58"] .r-identity bdi{font-size:8.5pt}
+.lucca-print-stage[data-paper="58"] .r-grand > span,.lucca-print-stage[data-paper="58"] .r-grand > bdi{font-size:12pt}
 .lucca-print-stage[data-paper="58"] .r-qr{flex-basis:24mm;width:24mm;height:24mm}
 .lucca-printing .lucca-print-stage[data-paper="a4"]{width:190mm}
 .lucca-print-stage[data-paper="a4"] .r-paper{max-width:110mm}
@@ -535,7 +551,7 @@ body.bm-open .bm-fab{display:none;}
   body.lucca-printing > :not(#luccaPrintStage){display:none!important}
   body.lucca-printing #luccaPrintStage{position:static!important;margin:0 auto;width:100%!important}
   .r-paper{print-color-adjust:economy}
-  .r-report{font:400 10pt/1.45 Tahoma,Arial,sans-serif;color:#000}
+  .r-report{font:400 10pt/1.45 'Lucca Plex',Tahoma,Arial,sans-serif;color:#000}
   .r-report h1{font-size:17pt;margin:0 0 4mm}
   .r-report .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
   .r-report :is(.kpi,.list-card,.conflict-bar,.list-row){color:#000!important;background:#fff!important;border-color:#555!important;box-shadow:none!important}
