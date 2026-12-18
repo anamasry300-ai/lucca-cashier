@@ -565,28 +565,13 @@
     };
 
     // ================= التقارير =================
-    function money2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
-
     const ReportService = {
         async today() {
             guardManager();
             const r = await Repo.dayReport();
-            // تحقق ذاتي: المحسوب + الزيادة = مجموع كل الدفعات المسجلة
-            const rawSum = (r.payments || []).reduce((s2, p) => s2 + (p.amount || 0), 0);
-            if (Math.abs((r.total + (r.excessTotal || 0)) - rawSum) > 0.02) {
-                r.warning = 'تحذير: حساب اليوم مش مطابق للسجل — راجع المدفوعات';
-            }
-            if ((r.excessTotal || 0) > 0) {
-                r.warning = 'تحذير أحمر: فيه ' + money2(r.excessTotal) + ' ج.م زيادة تحت المراجعة على ' + r.excess.length + ' فاتورة';
-            }
-            if ((r.doubleOpened || []).length) {
-                r.warning = 'تحذير: طاولة ' + r.doubleOpened[0].tableId + ' اتقفلت من أكتر من جهاز — راجع الفواتير';
-            }
-            // فحص حقيقي: أي فاتورة عليها دفعات أكتر من اللازم
-            const dups = await Repo.duplicatePaymentOrders(r.day);
-            r.duplicatePayments = dups;
-            if (dups.length) {
-                r.warning = 'تحذير أحمر: ' + dups.length + ' فاتورة عليها دفعات زيادة (يمكن دفعة اتسجلت مرتين) — راجعها';
+            const rawSum = r.payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+            if (Math.abs(r.total + r.excessDelta - rawSum) > 0.005) {
+                r.warning = 'تحذير: حساب اليوم مش مطابق للسجل، راجع المدفوعات';
             }
             return r;
         },

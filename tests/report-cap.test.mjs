@@ -49,68 +49,65 @@ async function putPayment(p) {
   });
 }
 
-async function makeOrder(tableId, price) {
-  const prods = await S.menu.products();
-  const o = await S.order.openForTable(tableId);
-  await S.order.addProduct(o.id, prods[0], null);
-  const cur = await S.order.get(o.id);
-  return cur;
+async function makeInvoice(table, items) {
+  const p = (await S.menu.products()).find((p) => p.name === 'V60');
+  assert.equal(p.price, 80);
+  const o = await S.order.openForTable(table);
+  for (let i = 0; i < items; i++) await S.order.addProduct(o.id, p, null);
+  return S.order.get(o.id);
 }
 
-test('دفعتين ٨٠ على فاتورة ٨٠ → ٨٠ محسوب + ٨٠ زيادة تحت المراجعة', async () => {
-  const prods = await S.menu.products();
-  const o = await S.order.openForTable(13);
-  await S.order.addProduct(o.id, prods[0], null);
-  const total = (await S.order.get(o.id)).total;
-  const day = new Date().toISOString().slice(0, 10);
-  // دفعة من الجهاز الحالي
-  await S.order.pay(o.id, 'cash', total, total);
-  // دفعة تانية من جهاز تاني (نفس اليوم، معرّف مختلف)
-  await putPayment({ id: 'dev-other-p900001', orderId: o.id, orderNumber: o.orderNumber, method: 'cash', amount: total, paidAt: new Date().toISOString(), day: day, deviceId: 'dev-other', seq: 1 });
-
-  const r = await S.report.today();
-  const ex = (r.excess || []).find((e) => e.orderId === o.id);
-  assert.ok(ex, 'لازم تكون فيه زيادة مسجلة للفاتورة');
-  assert.equal(ex.excess, total, 'الزيادة = إجمالي الفاتورة');
-  assert.equal(r.excessTotal, total);
-  // إجمالي اليوم بيشمل الفاتورة مرة واحدة بس
-  const others = (r.excess || []).filter((e) => e.orderId !== o.id).reduce((a, e) => a + e.excess, 0);
-  assert.ok(Math.abs(r.total + r.excessTotal) > 0);
+const DB = () => window.LuccaDB;
+const payment = (order, id, amount, day = order.day) => ({
+  id, orderId: order.id, orderNumber: order.orderNumber, method: 'cash', amount,
+  paidAt: day + 'T10:00:00.000Z', day, deviceId: id
 });
 
-test('دفعتين ٨٠ على فاتورة ١٦٠ → ١٦٠ بدون زيادة', async () => {
-  const prods = await S.menu.products();
-  const o = await S.order.openForTable(14);
-  await S.order.addProduct(o.id, prods[0], null);
-  await S.order.addProduct(o.id, prods[1], null);
-  const total = (await S.order.get(o.id)).total;
-  const day = new Date().toISOString().slice(0, 10);
-  const half = Math.round((total / 2) * 100) / 100;
-  await S.order.pay(o.id, 'cash', half, half);
-  await putPayment({ id: 'dev-other-p900002', orderId: o.id, orderNumber: o.orderNumber, method: 'cash', amount: total - half, paidAt: new Date().toISOString(), day: day, deviceId: 'dev-other', seq: 2 });
-
-  const r = await S.report.today();
-  const ex = (r.excess || []).find((e) => e.orderId === o.id);
-  assert.equal(ex, undefined, 'مفيش زيادة — الاتنين بيتحسبوا');
+test('two 80 payments on an 80 invoice: 80 counted, 80 held, both retained', async () => {
+  const o = await makeInvoice(13, 1);
+  await putPayment(payment(o, 'device-a-13', 80));
+  await putPayment(payment(o, 'device-b-13', 80));
+  const r = await DB().dayReport(o.day);
+  assert.equal(r.total, 80);
+  assert.equal(r.byMethod.cash, 80);
+  assert.equal(r.excessTotal, 80);
+  assert.equal(r.excess[0].orderNumber, o.orderNumber);
+  assert.equal(r.payments.length, 2);
+  assert.equal((await S.report.range(o.day, o.day)).total, 80);
 });
 
-test('نفس الطاولة اتقفلت من جهازين → تحذير', async () => {
-  const r = await S.report.today();
-  // نجهز حالتين مقفولتين على نفس الطاولة من جهازين مختلفين
-  const prods = await S.menu.products();
-  const o = await S.order.openForTable(7);
-  await S.order.addProduct(o.id, prods[0], null);
-  await S.order.pay(o.id, 'cash', null, null);
-  const day = new Date().toISOString().slice(0, 10);
-  await new Promise((res) => {
-    const rq = indexedDB.open('lucca_cashier');
-    rq.onsuccess = () => {
-      const db = rq.result;
-      const tx = db.transaction(['orders'], 'readwrite');
-      tx.objectStore('orders').put({ id: 'dev-other-o7', deviceId: 'dev-other', seq: 7, orderNumber: 'L-OTHER-7', tableId: 7, status: 'settled', openedAt: new Date().toISOString(), day: day, subtotal: 50, total: 50, paidTotal: 50, paymentCount: 1 });
-      tx.oncomplete = res;
-    };
-  });
-  const r2 = await S.report.today();
-  assert.ok((r2.doubleOpened || []).some((d) => d.tableId === 7), 'لازم تحذير إن الطاولة اتفتحت مرتين');
+test('two 80 payments on a separate 160 invoice: full 160 counted, no hold for that invoice', async () => {
+  const o = await makeInvoice(14, 2);
+  assert.equal(o.total, 160);
+  const before = await DB().dayReport(o.day);
+  await putPayment(payment(o, 'device-a-14', 80));
+  await putPayment(payment(o, 'device-b-14', 80));
+  const after = await DB().dayReport(o.day);
+  assert.equal(after.total - before.total, 160);
+  assert.equal(after.excessTotal, before.excessTotal);
+  assert.equal(after.excess.find((e) => e.orderId === o.id), undefined);
+});
+
+test('a later payment cannot reuse the same invoice cap; returning the excess preserves revenue', async () => {
+  const o = await makeInvoice(8, 1);
+  await putPayment(payment(o, 'prior-payment', 80, '2000-01-01'));
+  await putPayment(payment(o, 'duplicate-payment', 80, '2000-01-02'));
+  const duplicate = await DB().dayReport('2000-01-02');
+  assert.equal(duplicate.total, 0);
+  assert.equal(duplicate.excessTotal, 80);
+  await putPayment(payment(o, 'excess-return', -80, '2000-01-03'));
+  const returned = await DB().dayReport('2000-01-03');
+  assert.equal(returned.total, 0);
+  assert.equal(returned.excessTotal, 0);
+  assert.equal(returned.excessDelta, -80);
+});
+
+test('overlapping table visits on two devices warn; sequential visits do not', async () => {
+  const day = '2000-02-01';
+  const row = (id, tableId, start, end) => ({ id, deviceId: id, tableId, status: 'settled', day,
+    openedAt: `${day}T${start}:00.000Z`, settledAt: `${day}T${end}:00.000Z` });
+  for (const o of [row('A', 7, '09:00', '10:00'), row('B', 7, '09:30', '10:15'),
+    row('C', 9, '09:00', '10:00'), row('D', 9, '10:00', '11:00')]) await DB().applyRemote('orders', o);
+  const result = await DB().dayReport(day);
+  assert.deepEqual(result.doubleOpened, [{ tableId: 7, devices: 2 }]);
 });

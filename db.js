@@ -742,6 +742,50 @@
     }
 
     // ---------- التقارير ----------
+    async function cappedPayments(tx, payments, fromDay, toDay) {
+        // Allocate the cap across the invoice's full ledger, then sum only today's deltas.
+        const byOrder = new Map();
+        for (const p of payments) {
+            const key = p.orderId || p.id;
+            if (!byOrder.has(key)) byOrder.set(key, []);
+            byOrder.get(key).push(p);
+        }
+        const orderStore = tx.objectStore('orders');
+        const ledger = tx.objectStore('payments').index('orderId');
+        const groups = await Promise.all([...byOrder].map(async ([key, today]) => {
+            const orderId = today[0].orderId;
+            const [order, rows] = orderId ? await Promise.all([
+                reqToPromise(orderStore.get(orderId)), reqToPromise(ledger.getAll(orderId))
+            ]) : [null, today];
+            return { key, order, rows };
+        }));
+        const cents = (n) => Math.round((Number(n) || 0) * 100);
+        const byMethod = { cash: 0, card: 0, transfer: 0 };
+        let total = 0;
+        let excessDelta = 0;
+        const excess = [];
+        for (const { key, order, rows } of groups) {
+            const cap = order ? Math.max(0, cents(order.total)) : Infinity;
+            let gross = 0;
+            const relevant = rows.filter((p) => p.day <= toDay).sort((a, b) =>
+                a.day.localeCompare(b.day) || String(a.paidAt || '').localeCompare(String(b.paidAt || '')) || a.id.localeCompare(b.id));
+            for (const p of relevant) {
+                const amount = cents(p.amount);
+                const counted = Math.min(cap, gross + amount) - Math.min(cap, gross);
+                gross += amount;
+                if (p.day < fromDay) continue;
+                byMethod[p.method] = (byMethod[p.method] || 0) + counted;
+                total += counted;
+                excessDelta += amount - counted;
+            }
+            if (gross > cap) excess.push({ orderId: key, orderNumber: order.orderNumber, total: cap / 100,
+                excess: (gross - cap) / 100, payments: relevant.length });
+        }
+        for (const method of Object.keys(byMethod)) byMethod[method] /= 100;
+
+        return { byMethod, total, excessDelta, excess };
+    }
+
     async function dayReport(day) {
         const d = day || dayKey();
         const db = await openDb();
@@ -749,65 +793,26 @@
         const payments = await reqToPromise(tx.objectStore('payments').index('day').getAll(d));
         const orders = await reqToPromise(tx.objectStore('orders').index('day').getAll(d));
 
-        const orderById = {};
-        orders.forEach((o) => { orderById[o.id] = o; });
+        const { byMethod, total, excessDelta, excess } = await cappedPayments(tx, payments, d, d);
 
-        // سقف لكل أوردر: اللي بيتحسب = الأقل بين مجموع دفعاته وإجمالي الأوردر
-        const byOrder = {};
-        payments.forEach((p) => {
-            const key = p.orderId || ('no-order-' + p.id);
-            byOrder[key] = byOrder[key] || [];
-            byOrder[key].push(p);
-        });
-
-        const byMethod = { cash: 0, card: 0, transfer: 0 };
-        let total = 0;
-        const excess = [];
-        const doubleTables = {};
-
-        Object.keys(byOrder).forEach((orderId) => {
-            const rows = byOrder[orderId].slice().sort((a, b) => String(a.paidAt || '').localeCompare(String(b.paidAt || '')));
-            const order = orderById[orderId];
-            const cap = order ? Math.max(0, Number(order.total) || 0) : rows.reduce((a, p) => a + Math.max(0, Number(p.amount) || 0), 0);
-            let used = 0;
-            let over = 0;
-            rows.forEach((p) => {
-                const amt = Number(p.amount) || 0;
-                if (amt <= 0) { // استرداد بيقلل المحسوب
-                    byMethod[p.method] = (byMethod[p.method] || 0) + amt;
-                    total += amt;
-                    used += amt;
-                    return;
-                }
-                const room = Math.max(0, cap - used);
-                const counted = Math.min(amt, room);
-                byMethod[p.method] = (byMethod[p.method] || 0) + counted;
-                total += counted;
-                used += counted;
-                if (amt > counted) over += amt - counted;
-            });
-            if (over > 0.005) {
-                excess.push({
-                    orderId: orderId,
-                    orderNumber: order ? order.orderNumber : orderId,
-                    total: cap,
-                    excess: Math.round(over * 100) / 100,
-                    payments: rows.length
-                });
+        // Different, overlapping closed orders on the same table are suspicious;
+        // sequential visits paid on different devices are normal.
+        const tableOrders = new Map();
+        const clashes = new Map();
+        for (const o of orders) {
+            const start = Date.parse(o.openedAt), end = Date.parse(o.settledAt);
+            if (o.tableId == null || o.status !== 'settled' || !o.deviceId || !(end > start)) continue;
+            const key = String(o.tableId);
+            const group = tableOrders.get(key) || [];
+            for (const other of group) {
+                if (other.deviceId === o.deviceId || start >= other.end || other.start >= end) continue;
+                if (!clashes.has(key)) clashes.set(key, new Set());
+                clashes.get(key).add(o.deviceId).add(other.deviceId);
             }
-        });
-
-        // نفس الطاولة اتقفلت من أكتر من جهاز (بغض النظر عن الدفعات)
-        orders.forEach((o) => {
-            if (o.tableId == null || o.status !== 'settled') return;
-            const k = String(o.tableId);
-            doubleTables[k] = doubleTables[k] || new Set();
-            doubleTables[k].add(String(o.deviceId || '?'));
-        });
-
-        const doubleOpened = Object.keys(doubleTables)
-            .filter((t) => doubleTables[t].size > 1)
-            .map((t) => ({ tableId: Number(t), devices: doubleTables[t].size }));
+            group.push({ start, end, deviceId: o.deviceId });
+            tableOrders.set(key, group);
+        }
+        const doubleOpened = [...clashes].map(([tableId, devices]) => ({ tableId: Number(tableId), devices: devices.size }));
 
         const openCount = orders.filter((o) => o.status === 'open').length;
         const voidCount = orders.filter((o) => o.status === 'void').length;
@@ -815,7 +820,8 @@
 
         return {
             day: d,
-            total: Math.round(total * 100) / 100,
+            total: total / 100,
+            excessDelta: excessDelta / 100,
             byMethod: byMethod,
             paymentCount: payments.length,
             orderCount: orders.filter((o) => o.status === 'settled').length,
@@ -949,9 +955,7 @@
         const payments = await reqToPromise(tx.objectStore('payments').index('day').getAll(range));
         const orders = await reqToPromise(tx.objectStore('orders').index('day').getAll(range));
 
-        const byMethod = { cash: 0, card: 0, transfer: 0 };
-        payments.forEach((p) => { byMethod[p.method] = (byMethod[p.method] || 0) + (p.amount || 0); });
-        const total = payments.reduce((sum, p) => sum + (p.amount || 0), 0);
+        const capped = cappedPayments(tx, payments, fromDay, toDay);
 
         const settled = orders.filter((o) => o.status === 'settled');
         const settledIds = new Set(settled.map((o) => o.id));
@@ -966,6 +970,8 @@
             byProduct[k].revenue += (it.price || 0) * (it.qty || 0);
         });
 
+        const { byMethod, total: totalCents, excess } = await capped;
+        const total = totalCents / 100;
         const paidOrders = new Set(payments.map((p) => p.orderId)).size;
         return {
             fromDay: fromDay,
@@ -973,6 +979,8 @@
             paidOrders: paidOrders,
             total: Math.round(total * 100) / 100,
             byMethod: byMethod,
+            excess: excess,
+            excessTotal: excess.reduce((sum, row) => sum + Math.round(row.excess * 100), 0) / 100,
             paymentCount: payments.length,
             settledCount: settled.length,
             avgTicket: paidOrders ? Math.round((total / paidOrders) * 100) / 100 : 0,
