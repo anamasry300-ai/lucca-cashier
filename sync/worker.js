@@ -1,0 +1,218 @@
+/**
+ * Lucca Sync Worker — حسابات على السيرفر + مزامنة أوفلاين-أولاً.
+ * D1 + HMAC + nonce + rate limit.
+ */
+const CORS_OK = ['https://lucca-cashier.pages.dev', 'https://anamasry300-ai.github.io'];
+const MAX_BODY = 3 * 1024 * 1024;     // 3MB للدفعة الواحدة
+const CLOCK_SKEW_MS = 5 * 60 * 1000;  // نافذة ٥ دقائق للتوقيع
+
+function cors(origin) {
+  const ok = CORS_OK.indexOf(origin) !== -1;
+  return {
+    'Access-Control-Allow-Origin': ok ? origin : CORS_OK[0],
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'content-type, x-device, x-ts, x-nonce, x-sig',
+    'Access-Control-Max-Age': '86400',
+    'Vary': 'Origin'
+  };
+}
+function j(data, status, origin) {
+  return new Response(JSON.stringify(data), { status: status || 200, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8' }, cors(origin)) });
+}
+const enc = new TextEncoder();
+function b64(buf) { return btoa(String.fromCharCode(...new Uint8Array(buf))); }
+function hex(buf) { return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join(''); }
+async function sha256(text) { return hex(await crypto.subtle.digest('SHA-256', enc.encode(text))); }
+async function pbkdf2(pin, saltHex, iterations) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new Uint8Array(saltHex.match(/.{2}/g).map((h) => parseInt(h, 16))), iterations: iterations || 100000, hash: 'SHA-256' }, key, 256);
+  return hex(bits);
+}
+async function hmac(secret, msg) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
+}
+function randHex(n) {
+  const a = new Uint8Array(n);
+  crypto.getRandomValues(a);
+  return [...a].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+function uid(prefix) { return prefix + '-' + randHex(8); }
+function nowIso() { return new Date().toISOString(); }
+function code() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s = '';
+  const a = new Uint8Array(8);
+  crypto.getRandomValues(a);
+  for (let i = 0; i < 8; i++) s += chars[a[i] % chars.length];
+  return s.slice(0, 4) + '-' + s.slice(4);
+}
+
+async function rateLimit(ip, limit) {
+  const cache = caches.default;
+  const key = 'https://rl.local/' + ip;
+  const hit = await cache.match(key);
+  const n = (hit ? Number(await hit.text()) : 0) + 1;
+  await cache.put(key, new Response(String(n), { headers: { 'cache-control': 'max-age=60' } }));
+  return n <= limit;
+}
+
+async function deviceAuth(request, env, bodyText) {
+  const devId = request.headers.get('x-device');
+  const ts = request.headers.get('x-ts');
+  const nonce = request.headers.get('x-nonce');
+  const sig = request.headers.get('x-sig');
+  if (!devId || !ts || !nonce || !sig) return { error: 'missing_auth' };
+  if (Math.abs(Date.now() - Number(ts)) > CLOCK_SKEW_MS) return { error: 'stale' };
+  const dev = await env.DB.prepare('SELECT * FROM devices WHERE id = ?').bind(devId).first();
+  if (!dev || dev.revoked) return { error: 'revoked' };
+  const expect = await hmac(dev.secret, ts + '.' + nonce + '.' + (bodyText || ''));
+  if (expect !== sig) return { error: 'bad_sig' };
+  const nk = 'nonce:' + devId + ':' + nonce;
+  const seen = await env.DB.prepare('SELECT k FROM meta WHERE k = ?').bind(nk).first();
+  if (seen) return { error: 'replay' };
+  await env.DB.prepare('INSERT INTO meta (k, v) VALUES (?, ?)').bind(nk, ts).run();
+  await env.DB.prepare('UPDATE devices SET last_seen = ? WHERE id = ?').bind(nowIso(), devId).run();
+  return { device: dev };
+}
+
+export default {
+  async fetch(request, env) {
+    const origin = request.headers.get('Origin') || '';
+    if (request.method === 'OPTIONS') return new Response(null, { headers: cors(origin) });
+    const url = new URL(request.url);
+    const ip = request.headers.get('CF-Connecting-IP') || 'x';
+
+    try {
+      if (url.pathname === '/health') {
+        const r = await env.DB.prepare('SELECT COUNT(*) AS n FROM restaurants').first();
+        return j({ ok: true, restaurants: r ? r.n : 0 }, 200, origin);
+      }
+
+      const text = request.method === 'POST' ? await request.text() : '';
+      if (text.length > MAX_BODY) return j({ error: 'too_large', code: 'too_large' }, 413, origin);
+      let body = {};
+      if (text) { try { body = JSON.parse(text); } catch (e) { return j({ error: 'bad_json' }, 400, origin); } }
+
+      // ---------- إنشاء أول حساب (أول جهاز) ----------
+      if (url.pathname === '/setup' && request.method === 'POST') {
+        if (!(await rateLimit(ip, 10))) return j({ error: 'too_many', code: 'rate_limited' }, 429, origin);
+        const name = String(body.restaurantName || '').trim();
+        const user = String(body.username || '').trim();
+        const pin = String(body.pin || '');
+        if (!name || !user || !/^\d{4,8}$/.test(pin)) return j({ error: 'بيانات ناقصة أو كود غير صالح' }, 400, origin);
+        const rid = uid('r');
+        const rc = code();
+        const salt = randHex(16);
+        const hash = await pbkdf2(pin, salt);
+        const userId = uid('u');
+        const devId = uid('d');
+        const secret = randHex(32);
+        const t = nowIso();
+        await env.DB.batch([
+          env.DB.prepare('INSERT INTO restaurants (id, code, name, created_at) VALUES (?,?,?,?)').bind(rid, rc, name, t),
+          env.DB.prepare('INSERT INTO users (id, restaurant_id, username, name, role, pin_hash, pin_salt, active, updated_at) VALUES (?,?,?,?,?,?,?,1,?)').bind(userId, rid, user, body.displayName || user, 'manager', hash, salt, t),
+          env.DB.prepare('INSERT INTO devices (id, restaurant_id, name, secret, created_at, last_seen, revoked) VALUES (?,?,?,?,?,?,0)').bind(devId, rid, body.deviceName || 'جهاز ١', secret, t, t)
+        ]);
+        return j({ ok: true, restaurantId: rid, restaurantCode: rc, deviceId: devId, deviceSecret: secret, user: { id: userId, username: user, role: 'manager' } }, 200, origin);
+      }
+
+      // ---------- دخول جهاز تاني بكود المطعم ----------
+      if (url.pathname === '/join' && request.method === 'POST') {
+        if (!(await rateLimit(ip, 20))) return j({ error: 'too_many', code: 'rate_limited' }, 429, origin);
+        const rc = String(body.restaurantCode || '').trim().toUpperCase();
+        const user = String(body.username || '').trim();
+        const pin = String(body.pin || '');
+        const rest = await env.DB.prepare('SELECT * FROM restaurants WHERE code = ?').bind(rc).first();
+        if (!rest) return j({ error: 'كود المطعم غلط', code: 'no_restaurant' }, 404, origin);
+        const u = await env.DB.prepare('SELECT * FROM users WHERE restaurant_id = ? AND username = ? AND active = 1').bind(rest.id, user).first();
+        if (!u) return j({ error: 'المستخدم مش موجود', code: 'no_user' }, 404, origin);
+        const hash = await pbkdf2(pin, u.pin_salt);
+        if (hash !== u.pin_hash) return j({ error: 'الكود غلط', code: 'bad_pin' }, 401, origin);
+        const devId = uid('d');
+        const secret = randHex(32);
+        const t = nowIso();
+        await env.DB.prepare('INSERT INTO devices (id, restaurant_id, name, secret, created_at, last_seen, revoked) VALUES (?,?,?,?,?,?,0)').bind(devId, rest.id, body.deviceName || 'جهاز', secret, t, t).run();
+        return j({ ok: true, restaurantId: rest.id, restaurantName: rest.name, deviceId: devId, deviceSecret: secret, user: { id: u.id, username: u.username, name: u.name, role: u.role } }, 200, origin);
+      }
+
+      // ---------- من هنا لازم توقيع الجهاز ----------
+      if (url.pathname === '/login' && request.method === 'POST') {
+        const auth = await deviceAuth(request, env, text);
+        if (auth.error) return j({ error: auth.error }, 401, origin);
+        const u = await env.DB.prepare('SELECT * FROM users WHERE restaurant_id = ? AND username = ? AND active = 1').bind(auth.device.restaurant_id, String(body.username || '')).first();
+        if (!u) return j({ error: 'no_user' }, 404, origin);
+        const hash = await pbkdf2(String(body.pin || ''), u.pin_salt);
+        if (hash !== u.pin_hash) return j({ error: 'bad_pin' }, 401, origin);
+        return j({ ok: true, user: { id: u.id, username: u.username, name: u.name, role: u.role } }, 200, origin);
+      }
+
+      if (url.pathname === '/push' && request.method === 'POST') {
+        const auth = await deviceAuth(request, env, text);
+        if (auth.error) return j({ error: auth.error }, 401, origin);
+        const changes = Array.isArray(body.changes) ? body.changes : [];
+        if (changes.length > 500) return j({ error: 'دفعة كبيرة', code: 'batch' }, 413, origin);
+        const stmts = [];
+        const conflicts = [];
+        for (const c of changes) {
+          if (!c || !c.entity || !c.entityId) continue;
+          if (c.entity === 'orders' && c.payload && c.payload.tableId) {
+            const other = await env.DB.prepare("SELECT payload FROM changes WHERE restaurant_id = ? AND entity = 'orders' AND entity_id != ? AND json_extract(payload, '$.tableId') = ? AND json_extract(payload, '$.status') = 'open' ORDER BY seq DESC LIMIT 1").bind(auth.device.restaurant_id, c.entityId, c.payload.tableId).first();
+            if (other) conflicts.push({ type: 'table_claimed', tableId: c.payload.tableId, orderId: c.entityId, otherOrderId: JSON.parse(other.payload).id });
+          }
+          stmts.push(env.DB.prepare('INSERT INTO changes (restaurant_id, entity, entity_id, payload, device_id, updated_at, op) VALUES (?,?,?,?,?,?,?)').bind(auth.device.restaurant_id, c.entity, c.entityId, JSON.stringify(c.payload || {}), auth.device.id, c.updatedAt || nowIso(), c.op || 'put'));
+        }
+        if (stmts.length) await env.DB.batch(stmts);
+        const max = await env.DB.prepare('SELECT MAX(seq) AS s FROM changes WHERE restaurant_id = ?').bind(auth.device.restaurant_id).first();
+        return j({ ok: true, applied: stmts.length, conflicts: conflicts, seq: max ? max.s : 0 }, 200, origin);
+      }
+
+      if (url.pathname === '/pull') {
+        const auth = await deviceAuth(request, env, '');
+        if (auth.error) return j({ error: auth.error }, 401, origin);
+        const since = Number(url.searchParams.get('since') || 0);
+        const rows = await env.DB.prepare('SELECT seq, entity, entity_id, payload, updated_at, op FROM changes WHERE restaurant_id = ? AND seq > ? ORDER BY seq ASC LIMIT 1000').bind(auth.device.restaurant_id, since).all();
+        const max = await env.DB.prepare('SELECT MAX(seq) AS s FROM changes WHERE restaurant_id = ?').bind(auth.device.restaurant_id).first();
+        return j({ ok: true, changes: rows.results || [], seq: max ? max.s : 0 }, 200, origin);
+      }
+
+      if (url.pathname === '/users') {
+        const auth = await deviceAuth(request, env, '');
+        if (auth.error) return j({ error: auth.error }, 401, origin);
+        const rows = await env.DB.prepare('SELECT id, username, name, role, active, updated_at FROM users WHERE restaurant_id = ?').bind(auth.device.restaurant_id).all();
+        return j({ ok: true, users: rows.results || [] }, 200, origin);
+      }
+
+      if (url.pathname === '/users' && request.method === 'POST') {
+        const auth = await deviceAuth(request, env, text);
+        if (auth.error) return j({ error: auth.error }, 401, origin);
+        const me = await env.DB.prepare('SELECT role FROM users WHERE id = ?').bind(body.actorId || '').first();
+        if (!me || me.role !== 'manager') return j({ error: 'manager_only' }, 403, origin);
+        const salt = randHex(16);
+        const hash = await pbkdf2(String(body.pin || '1234'), salt);
+        const id = body.id || uid('u');
+        await env.DB.prepare('INSERT OR REPLACE INTO users (id, restaurant_id, username, name, role, pin_hash, pin_salt, active, updated_at) VALUES (?,?,?,?,?,?,?,?,?)').bind(id, auth.device.restaurant_id, String(body.username || ''), body.name || '', body.role || 'cashier', hash, salt, body.active === 0 ? 0 : 1, nowIso()).run();
+        return j({ ok: true, id: id }, 200, origin);
+      }
+
+      if (url.pathname === '/devices') {
+        const auth = await deviceAuth(request, env, '');
+        if (auth.error) return j({ error: auth.error }, 401, origin);
+        const rows = await env.DB.prepare('SELECT id, name, created_at, last_seen, revoked FROM devices WHERE restaurant_id = ? ORDER BY created_at').bind(auth.device.restaurant_id).all();
+        return j({ ok: true, devices: rows.results || [], current: auth.device.id }, 200, origin);
+      }
+
+      if (url.pathname === '/devices/revoke' && request.method === 'POST') {
+        const auth = await deviceAuth(request, env, text);
+        if (auth.error) return j({ error: auth.error }, 401, origin);
+        await env.DB.prepare('UPDATE devices SET revoked = 1 WHERE id = ? AND restaurant_id = ?').bind(String(body.deviceId || ''), auth.device.restaurant_id).run();
+        return j({ ok: true }, 200, origin);
+      }
+
+      return j({ error: 'not_found' }, 404, origin);
+    } catch (e) {
+      console.error('sync_error', String(e && e.stack || e));
+      return j({ error: 'server_error', detail: String(e && e.message || e) }, 500, origin);
+    }
+  }
+};
