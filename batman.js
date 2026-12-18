@@ -363,6 +363,7 @@
             if (intent === 'avgTicket') return await answerAvgTicket(question);
             if (intent === 'weakMargins') return await answerWeakMargins(question);
             if (intent === 'lowStock') return await answerLowStock(question);
+            if (intent === 'purchase') return await answerPurchase(question);
         } catch (e) {
             return {
                 headline: 'حصلت مشكلة وأنا بجيب الرقم.',
