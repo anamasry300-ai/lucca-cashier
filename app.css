@@ -188,7 +188,8 @@ main{padding:20px;max-width:1400px;margin:0 auto}
 .cart-totals .row{display:flex;justify-content:space-between;align-items:center;padding:5px 0}
 .cart-totals .row.total{font-size:1.3rem;font-weight:800;padding-top:10px}
 .discount{width:96px;min-height:42px;border-radius:11px;border:1px solid var(--line);padding:0 10px;font-family:inherit;font-size:1rem;text-align:center}
-.btn.pay{width:100%;margin-top:14px;min-height:66px;font-size:1.15rem;border-radius:16px}
+.cart-pane .btn.pay{width:100%;margin-top:14px;min-height:66px;font-size:1.15rem;border-radius:16px}
+.cart-bar .btn.pay{width:auto;margin:0}
 
 /* شريط السلة للموبايل */
 .cart-bar{
