@@ -325,6 +325,94 @@
         };
     }
 
+
+    // ================= أوامر الأوردر بالكلام =================
+    const AR_ORD = ['عايز', 'عاوز', 'اطلب', 'أطلب', 'هات', 'ضيف', 'أضف', 'زود', 'حاسب', 'احسب', 'الحساب', 'ادفع'];
+
+    function isOrderText(text) {
+        const t = normalizeArabic(text);
+        if (!/طاول/.test(t)) return false;
+        return AR_ORD.some((w) => t.indexOf(normalizeArabic(w)) !== -1) || /\d/.test(t);
+    }
+
+    function matchProducts(nameText, products) {
+        const n = normalizeArabic(nameText);
+        if (!n) return [];
+        const exact = products.filter((p) => normalizeArabic(p.name) === n);
+        if (exact.length) return exact;
+        const contains = products.filter((p) => {
+            const pn = normalizeArabic(p.name);
+            return pn.indexOf(n) !== -1 || n.indexOf(pn) !== -1;
+        });
+        if (contains.length) return contains;
+        const words = n.split(' ').filter((w) => w.length > 2);
+        if (!words.length) return [];
+        return products.filter((p) => {
+            const pn = normalizeArabic(p.name);
+            return words.some((w) => pn.indexOf(w) !== -1);
+        });
+    }
+
+    /** يستخرج أمر أوردر من الجملة (بدون أي كتابة في قاعدة البيانات). */
+    async function parseOrderText(text) {
+        const raw = arabicDigitsToLatin(text);
+        const t = normalizeArabic(raw);
+        const tableMatch = raw.match(/طاول(?:ة|ه)?\s*(?:رقم\s*)?(\d{1,3})/);
+        const tableId = tableMatch ? Number(tableMatch[1]) : null;
+
+        let action = 'open';
+        if (has(t, ['حاسب', 'احسب', 'الحساب', 'ادفع'])) action = 'pay';
+        else if (has(t, ['ضيف', 'أضف', 'زود', 'اضف'])) action = 'add';
+
+        let method = null;
+        if (has(t, ['كاش', 'نقدي'])) method = 'cash';
+        else if (has(t, ['فيزا', 'كارت', 'بطاقه', 'بطاقة'])) method = 'card';
+        else if (has(t, ['تحويل'])) method = 'transfer';
+
+        const products = await S.menu.products();
+        let items = [];
+        let unresolved = [];
+
+        if (action !== 'pay') {
+            // بنشيل الجزء الخاص بالطاولة والكلمات المفتاحية، والباقي بنود
+            let body = raw;
+            if (tableMatch) body = body.replace(tableMatch[0], ' ');
+            AR_ORD.forEach((w) => { body = body.replace(new RegExp(w, 'g'), ' '); });
+            body = body.replace(/\s+/g, ' ').trim();
+
+            body.split(/\s+و(?=\s*[\d٠-٩])|\s+و\s+|\s*[,،+]\s*/).forEach((seg) => {
+                let s2 = seg.trim();
+                if (!s2) return;
+                let qty = 1;
+                const qm = s2.match(/^(\d+(?:[.,]\d+)?)\s*/);
+                if (qm) { qty = Number(qm[1].replace(',', '.')); s2 = s2.slice(qm[0].length).trim(); }
+                if (!s2) return;
+                const matches = matchProducts(s2, products);
+                if (matches.length === 1) {
+                    items.push({ productId: matches[0].id, name: matches[0].name, qty: qty, price: matches[0].price });
+                } else if (matches.length > 1) {
+                    unresolved.push({ nameText: s2, candidates: matches.slice(0, 3).map((m) => m.name) });
+                } else {
+                    unresolved.push({ nameText: s2, candidates: [] });
+                }
+            });
+        }
+
+        const tables = await S.tables.list();
+        const table = tableId != null ? tables.find((x) => Number(x.number) === tableId) : null;
+
+        return {
+            action: action,
+            tableId: tableId,
+            tableExists: !!table,
+            tableOrderId: table && table.order ? table.order.id : null,
+            method: method,
+            items: items,
+            unresolved: unresolved,
+            total: items.reduce((sum, i) => sum + i.price * i.qty, 0)
+        };
+    }
+
     // ---------- التوجيه ----------
     const SUGGESTIONS = ['مبيعات النهاردة', 'مبيعات الأسبوع', 'كاش ولا فيزا', 'أكثر ٥ أصناف', 'متوسط الفاتورة', 'الأصناف اللي هامشها ضعيف', 'المخزون اللي قرب يخلص'];
 
@@ -334,6 +422,7 @@
         if (!t) return null;
 
         // الترتيب مهم: الأخص الأول. "مبيعات" لوحدها مش سؤال عن الأصناف.
+        if (isOrderText(t)) return 'order';
         if (isPurchaseText(t)) return 'purchase';
         if (has(t, ['مخزون', 'مكونات', 'مكوّنات', 'ناقص', 'يخلص', 'قرب يخلص'])) return 'lowStock';
         if (has(t, ['هامش', 'كوست', 'تكلفة']) && has(t, KEYWORDS.weak)) return 'weakMargins';
@@ -344,6 +433,32 @@
         if (has(t, KEYWORDS.cash) || has(t, KEYWORDS.card) || has(t, ['طريقة الدفع', 'طرق الدفع'])) return 'paymentMix';
         if (has(t, KEYWORDS.sales)) return 'sales';
         return null;
+    }
+
+    async function answerOrder(text) {
+        const draft = await parseOrderText(text);
+        if (draft.tableId == null) {
+            return { headline: 'مش لاقي رقم الطاولة في الكلام.', numbers: [], detail: 'قول مثلاً: "طاولة ٥ عايز ٢ كرك".' };
+        }
+        if (!draft.tableExists) {
+            return { headline: 'مفيش طاولة رقم ' + num(draft.tableId) + '.', numbers: [], detail: 'راجع أرقام الطاولات في شاشة الطاولات.' };
+        }
+        if (draft.action === 'pay') {
+            return { headline: 'تحب أفتح شاشة الدفع للطاولة ' + num(draft.tableId) + '؟', numbers: [], detail: 'الدفع نفسه بيتأكد من شاشة الدفع.', order: draft };
+        }
+        if (draft.unresolved.length) {
+            const u = draft.unresolved[0];
+            return {
+                headline: 'مش متأكد من "' + u.nameText + '".',
+                numbers: u.candidates.map((c) => ({ label: 'ممكن يكون', value: c })),
+                detail: u.candidates.length ? 'اكتب الاسم بالظبط أو اختار من الأقرب.' : 'الاسم ده مش في المنيو — اكتبه زي ما هو في المنيو.',
+                suggestions: u.candidates
+            };
+        }
+        if (!draft.items.length) {
+            return { headline: 'مفيش بنود في الطلب.', numbers: [], detail: 'قول مثلاً: "طاولة ٥ عايز ٢ كرك و١ V60".' };
+        }
+        return { headline: 'راجع الطلب قبل التنفيذ — مش هعمل حاجة غير لما تأكد.', numbers: [], detail: '', order: draft };
     }
 
     async function answerPurchase(text) {
@@ -373,6 +488,7 @@
             if (intent === 'weakMargins') return await answerWeakMargins(question);
             if (intent === 'lowStock') return await answerLowStock(question);
             if (intent === 'purchase') return await answerPurchase(question);
+            if (intent === 'order') return await answerOrder(question);
         } catch (e) {
             return {
                 headline: 'حصلت مشكلة وأنا بجيب الرقم.',
@@ -390,5 +506,5 @@
         };
     }
 
-    global.LuccaBatman = { ask: ask, suggestions: SUGGESTIONS, route: route, parsePurchaseText: parsePurchaseText, buildPurchaseDraft: buildPurchaseDraft, normalizeArabic: normalizeArabic };
+    global.LuccaBatman = { ask: ask, suggestions: SUGGESTIONS, route: route, parsePurchaseText: parsePurchaseText, buildPurchaseDraft: buildPurchaseDraft, parseOrderText: parseOrderText, normalizeArabic: normalizeArabic };
 })(window);

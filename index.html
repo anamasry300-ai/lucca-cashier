@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.2.4">
+<link rel="stylesheet" href="app.css?v=2.3.0">
 </head>
 <body>
 
@@ -141,25 +141,26 @@
 </div>
 
 <!-- ============ باتمان ============ -->
-<section id="screen-batman" class="screen">
-    <div class="section-head">
-        <button class="btn ghost" id="btnBatmanBack" type="button">← رجوع</button>
-        <h1>باتمان</h1>
-    </div>
-    <div class="batman-card">
-        <div id="batmanLog" class="batman-log">
-            <div class="bm-msg bm-bot">
-                <div class="bm-head">أهلاً 👋 اسألني عن مبيعاتك وأنا أجاوبك بالأرقام من سجلاتك.</div>
-                <div class="bm-detail">كل رقم هنا محسوب من فواتيرك المسجلة — مش تخمين.</div>
-            </div>
-        </div>
-        <div class="batman-chips" id="batmanChips"></div>
-        <div class="batman-input">
-            <input id="batmanQ" type="text" placeholder="اكتب سؤالك… مثلاً: مبيعات الأسبوع كام؟" autocomplete="off">
-            <button class="btn" id="batmanSend" type="button">اسأل</button>
+<button id="batmanFab" class="bm-fab" type="button" title="باتمان (Alt+B)">🦇</button>
+
+<aside id="batmanDrawer" class="bm-drawer" hidden aria-label="باتمان">
+    <header class="bm-drawer-head">
+        <span class="bm-title">🦇 باتمان</span>
+        <button class="bm-close" id="batmanClose" type="button" aria-label="إغلاق">✕</button>
+    </header>
+    <div id="batmanLog" class="batman-log">
+        <div class="bm-msg bm-bot">
+            <div class="bm-head">أهلاً 👋 اسألني عن مبيعاتك، أو قولي "طاولة ٥ عايز ٢ كرك و١ V60".</div>
+            <div class="bm-detail">أي كتابة في قاعدة البيانات بتحصل بعد ما تأكد بس.</div>
         </div>
     </div>
-</section>
+    <div class="batman-chips" id="batmanChips"></div>
+    <div class="batman-input">
+        <input id="batmanQ" type="text" placeholder="اكتب أو قول طلبك…" autocomplete="off">
+        <button class="bm-mic" id="batmanMic" type="button" title="تسجيل صوتي">🎤</button>
+        <button class="btn" id="batmanSend" type="button">إرسال</button>
+    </div>
+</aside>
 
 <!-- ============ مودال الاسترداد ============ -->
 <div class="modal" id="refundModal" hidden>
@@ -408,13 +409,13 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="menu.js?v=2.2.4"></script>
-<script src="db.js?v=2.2.4"></script>
-<script src="auth.js?v=2.2.4"></script>
-<script src="services.js?v=2.2.4"></script>
-<script src="printer.js?v=2.2.4"></script>
-<script src="stock.js?v=2.2.4"></script>
-<script src="batman.js?v=2.2.4"></script>
-<script src="app.js?v=2.2.4"></script>
+<script src="menu.js?v=2.3.0"></script>
+<script src="db.js?v=2.3.0"></script>
+<script src="auth.js?v=2.3.0"></script>
+<script src="services.js?v=2.3.0"></script>
+<script src="printer.js?v=2.3.0"></script>
+<script src="stock.js?v=2.3.0"></script>
+<script src="batman.js?v=2.3.0"></script>
+<script src="app.js?v=2.3.0"></script>
 </body>
 </html>

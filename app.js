@@ -1106,8 +1106,13 @@
             showScreen('screen-stock');
         };
         $('#btnStockBack').onclick = () => showScreen('screen-tables');
-        $('#btnBatman').onclick = () => { showScreen('screen-batman'); renderBatmanChips(); setTimeout(() => $('#batmanQ').focus(), 100); };
-        $('#btnBatmanBack').onclick = () => showScreen('screen-tables');
+        $('#btnBatman').onclick = () => openBatmanDrawer();
+        $('#batmanFab').onclick = () => openBatmanDrawer();
+        $('#batmanClose').onclick = () => closeBatmanDrawer();
+        document.addEventListener('keydown', (e) => {
+            if (e.altKey && (e.key === 'b' || e.key === 'B')) { e.preventDefault(); toggleBatmanDrawer(); }
+            if (e.key === 'Escape' && !$('#batmanDrawer').hidden) closeBatmanDrawer();
+        });
         $('#batmanSend').onclick = () => askBatman();
         $('#batmanQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') askBatman(); });
         $('#btnUsersBack').onclick = () => showScreen('screen-tables');
@@ -1229,6 +1234,158 @@
     window.LuccaApp = { state, renderTables, renderReport, openPay, confirmPay, printReceipt };
 
     // ================= باتمان =================
+    // ================= درج باتمان =================
+    const BM_STORE = 'bm_chat_v1';
+
+    function bmSaved() {
+        try { return JSON.parse(localStorage.getItem(BM_STORE) || '[]'); } catch (e) { return []; }
+    }
+
+    function bmPersist(role, text) {
+        try {
+            const rows = bmSaved();
+            rows.push({ role: role, text: String(text || '').slice(0, 500) });
+            localStorage.setItem(BM_STORE, JSON.stringify(rows.slice(-50)));
+        } catch (e) { /* التخزين ممتلئ أو مقفول */ }
+    }
+
+    function bmRestore() {
+        const log = $('#batmanLog');
+        const rows = bmSaved();
+        if (!rows.length || log.dataset.restored) return;
+        log.dataset.restored = '1';
+        rows.forEach((r) => {
+            const w = document.createElement('div');
+            w.className = 'bm-msg ' + (r.role === 'user' ? 'bm-user' : 'bm-bot');
+            const h = document.createElement('div');
+            h.className = 'bm-head';
+            h.textContent = r.text;
+            w.appendChild(h);
+            log.appendChild(w);
+        });
+    }
+
+    function openBatmanDrawer() {
+        bmRestore();
+        renderBatmanChips();
+        $('#batmanDrawer').hidden = false;
+        document.body.classList.add('bm-open');
+        setTimeout(() => $('#batmanQ').focus(), 120);
+    }
+
+    function closeBatmanDrawer() {
+        $('#batmanDrawer').hidden = true;
+        document.body.classList.remove('bm-open');
+    }
+
+    function toggleBatmanDrawer() {
+        if ($('#batmanDrawer').hidden) openBatmanDrawer(); else closeBatmanDrawer();
+    }
+
+    // ================= بطاقة تأكيد الأوردر بالكلام =================
+    function renderOrderCard(payload) {
+        const d = payload.order;
+        const log = $('#batmanLog');
+        const wrap = document.createElement('div');
+        wrap.className = 'bm-msg bm-bot bm-purchase';
+
+        const head = document.createElement('div');
+        head.className = 'bm-head';
+        const tableLabel = 'طاولة ' + d.tableId;
+        if (d.action === 'pay') head.textContent = 'فتح شاشة الدفع — ' + tableLabel;
+        else if (d.action === 'add') head.textContent = 'إضافة على ' + tableLabel;
+        else head.textContent = 'فتح أوردر — ' + tableLabel;
+        wrap.appendChild(head);
+
+        if (d.action !== 'pay') {
+            const box = document.createElement('div');
+            box.className = 'bm-items';
+            d.items.forEach((it) => {
+                const row = document.createElement('div');
+                row.className = 'bm-item-row';
+                row.style.gridTemplateColumns = 'minmax(0,2fr) 70px 90px';
+                const nm = document.createElement('span');
+                nm.textContent = it.name;
+                nm.style.fontWeight = '700';
+                const q = document.createElement('span');
+                q.textContent = '× ' + it.qty;
+                const tot = document.createElement('span');
+                tot.className = 'bm-line-total';
+                tot.textContent = money(it.price * it.qty);
+                row.appendChild(nm); row.appendChild(q); row.appendChild(tot);
+                box.appendChild(row);
+            });
+            wrap.appendChild(box);
+            const sum = document.createElement('div');
+            sum.className = 'bm-sum';
+            sum.textContent = 'الإجمالي: ' + money(d.total);
+            wrap.appendChild(sum);
+        } else {
+            const note = document.createElement('div');
+            note.className = 'bm-detail';
+            note.textContent = 'الدفع نفسه بيتأكد من شاشة الدفع — مش هسجل أي مبلغ من هنا.';
+            wrap.appendChild(note);
+        }
+
+        const actions = document.createElement('div');
+        actions.className = 'batman-chips';
+        const go = document.createElement('button');
+        go.type = 'button';
+        go.className = 'btn small';
+        go.textContent = d.action === 'pay' ? 'افتح شاشة الدفع' : '✅ نفّذ الطلب';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'btn small ghost';
+        cancel.textContent = 'إلغاء';
+        cancel.onclick = () => {
+            actions.remove();
+            const done = document.createElement('div');
+            done.className = 'bm-detail';
+            done.textContent = 'تمام، اتلغى — مفيش حاجة اتعملت.';
+            wrap.appendChild(done);
+            bmPersist('bot', 'اتلغى — مفيش حاجة اتعملت');
+        };
+
+        go.onclick = async () => {
+            go.disabled = true;
+            try {
+                if (d.action === 'pay') {
+                    const order = await S.order.openForTable(d.tableId);
+                    closeBatmanDrawer();
+                    await loadOrder(order.id);
+                    state.pay = null;
+                    openPay();
+                    if (d.method) chooseMethod(d.method);
+                    bmPersist('bot', 'فتحت شاشة الدفع للطاولة ' + d.tableId);
+                    return;
+                }
+                const order = await S.order.openForTable(d.tableId);
+                const products = await S.menu.products();
+                for (const it of d.items) {
+                    const prod = products.find((p) => p.id === it.productId);
+                    for (let i = 0; i < it.qty; i++) {
+                        await S.order.addProduct(order.id, prod, null);
+                    }
+                }
+                await renderTables();
+                actions.remove();
+                const done = document.createElement('div');
+                done.className = 'bm-sum bm-ok';
+                done.textContent = 'تم — الطاولة ' + d.tableId + ' عليها أوردر بـ' + money(d.total) + ' ✓';
+                wrap.appendChild(done);
+                bmPersist('bot', 'تم تنفيذ طلب على طاولة ' + d.tableId + ' بـ' + money(d.total));
+                toast('تم تنفيذ الطلب ✓', 'ok');
+            } catch (e) {
+                toast(e.message || 'تعذر التنفيذ', 'error');
+                go.disabled = false;
+            }
+        };
+        actions.appendChild(go); actions.appendChild(cancel);
+        wrap.appendChild(actions);
+        log.appendChild(wrap);
+        wrap.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+
     function renderBatmanChips() {
         const box = $('#batmanChips');
         if (!box || box.dataset.ready) return;
@@ -1426,6 +1583,7 @@
         const q = (input.value || '').trim();
         if (!q) return;
         addBatmanMessage('user', { headline: q });
+        bmPersist('user', q);
         input.value = '';
         const btn = $('#batmanSend');
         btn.disabled = true;
@@ -1433,6 +1591,8 @@
             const res = await window.LuccaBatman.ask(q);
             if (res && res.purchase) {
                 await renderPurchaseCard(res);
+            } else if (res && res.order) {
+                renderOrderCard(res);
             } else {
                 addBatmanMessage('bot', res);
             }
