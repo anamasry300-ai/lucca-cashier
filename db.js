@@ -81,7 +81,14 @@
 
             Promise.resolve()
                 .then(() => work(stores, tx))
-                .then((r) => { result = r; })
+                .then(async (r) => {
+                    // لو الدالة رجّعت IDBRequest بنستنى نتيجته (عشان run ترجّع بيانات جاهزة)
+                    if (r && typeof r === 'object' && 'onsuccess' in r && 'readyState' in r) {
+                        result = await reqToPromise(r);
+                    } else {
+                        result = r;
+                    }
+                })
                 .catch((e) => { workError = e; try { tx.abort(); } catch (_) {} });
         });
     }
