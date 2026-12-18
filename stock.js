@@ -6,6 +6,7 @@
     'use strict';
 
     const S = window.LuccaServices;
+    const F = window.LuccaFormat;
     const $ = (sel, root) => (root || document).querySelector(sel);
     const el = (tag, cls, text) => {
         const n = document.createElement(tag);
@@ -13,7 +14,7 @@
         if (text != null) n.textContent = text;
         return n;
     };
-    const money = (n) => (Number(n) || 0).toFixed(2).replace(/\.00$/, '') + ' ج.م';
+    const money = F.money;
 
     function toast(msg, kind) {
         const t = document.getElementById('toast');
@@ -59,7 +60,7 @@
             const plus = el('button', 'btn small ghost', '+');
             plus.type = 'button';
             plus.onclick = async () => {
-                const q = prompt('إضافة كمية ' + r.name + ' (' + r.unit + '):', '1');
+                const q = prompt(F.digits('إضافة كمية ' + r.name + ' (' + r.unit + '):'), '1');
                 if (!q) return;
                 try { await S.inventory.adjust(r.id, Number(q), 'adjust'); await renderStock(root); }
                 catch (e) { toast(e.message, 'error'); }
@@ -67,7 +68,7 @@
             const minus = el('button', 'btn small ghost', '−');
             minus.type = 'button';
             minus.onclick = async () => {
-                const q = prompt('خصم كمية ' + r.name + ' (' + r.unit + '):', '1');
+                const q = prompt(F.digits('خصم كمية ' + r.name + ' (' + r.unit + '):'), '1');
                 if (!q) return;
                 try { await S.inventory.adjust(r.id, -Math.abs(Number(q)), 'waste'); await renderStock(root); }
                 catch (e) { toast(e.message, 'error'); }
@@ -159,7 +160,7 @@
         purchases.forEach((p) => {
             const row = el('div', 'list-row');
             const left = el('div');
-            left.appendChild(el('div', null, (p.invoiceNo ? ('فاتورة ' + p.invoiceNo) : 'فاتورة مشتريات') + ' — ' + new Date(p.at).toLocaleDateString('ar-EG')));
+            left.appendChild(el('div', null, (p.invoiceNo ? ('فاتورة ' + p.invoiceNo) : 'فاتورة مشتريات') + ' — ' + F.day(p.at)));
             left.appendChild(el('div', 'muted', (p.items || []).length + ' بند · ' + (p.by && p.by.name ? ('سجلها ' + p.by.name) : '')));
             row.appendChild(left);
             row.appendChild(el('strong', null, money(p.total)));

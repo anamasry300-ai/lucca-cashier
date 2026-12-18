@@ -632,10 +632,10 @@
         csv(report) {
             const lines = [['الوقت', 'رقم الفاتورة', 'الطريقة', 'المبلغ']];
             (report.payments || []).forEach((p) => {
-                lines.push([new Date(p.paidAt).toLocaleString('ar-EG'), p.orderNumber || '', p.method, p.amount]);
+                lines.push([global.LuccaFormat.dateTime(p.paidAt), p.orderNumber || '', p.method, p.amount]);
             });
             lines.push(['', '', 'الإجمالي', report.total]);
-            return '\uFEFF' + lines.map((l) => l.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n');
+            return '\uFEFF' + lines.map((l) => l.map((c) => '"' + global.LuccaFormat.digits(c).replace(/"/g, '""') + '"').join(',')).join('\n');
         }
     };
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 globalThis.qrcode = require('../vendor/qrcode.js');
+await import('../format.js');
 await import('../receipt.js');
 const R = globalThis.LuccaReceipt;
 const order = { orderNumber:'TEST-123', tableId:14, openedAt:'2026-12-18T14:10:00Z', status:'open', subtotal:160, discount:10, total:150, paidTotal:80, paymentMethod:'cash' };
@@ -13,7 +14,7 @@ test('partial receipt retains the discount, recorded payment and outstanding; in
   assert.match(ar,/dir="rtl"/);
   assert.match(ar,/إيصال دفعة جزئية/);
   assert.match(ar,/الخصم/);
-  assert.match(ar,/المتبقي للدفع<\/span><bdi>٧٠ ج\.م/);
+  assert.match(ar,/المتبقي للدفع<\/span><bdi>70 ج\.م/);
   assert.match(ar,/&lt;name&gt; &amp; Café/);
   assert.match(ar,/&lt;social&gt;/);
   assert.doesNotMatch(ar,/<name>|<social>/);
@@ -38,4 +39,17 @@ test('English reprint preserves stored item names, shows real methods and cash c
 test('QR data is a text record with invoice number, issuance time and exact total', () => {
   const time = new Date('2026-12-18T14:15:00Z');
   assert.deepEqual(Object.fromEntries(new URLSearchParams(R.qrPayload(order,time))), {receipt:'TEST-123',date:time.toISOString(),total:'150.00',currency:'EGP'});
+});
+
+test('both receipt languages print Latin numbers and Cairo dates, preserving RTL for Arabic', () => {
+  const legacy = {...order, tableId:'١٤',orderNumber:'TEST-۱۲۳'};
+  const payment = {amount:80,method:'cash',paidAt:'2026-12-18T16:02:00Z'};
+  for (const lang of ['ar','en']) {
+    const html = R.html({order:legacy,items,payment},{phone:'٠١٠٠٠٠٠٠٠٠٠'},lang);
+    assert.doesNotMatch(html, /[٠-٩۰-۹]/);
+    assert.match(html, /2026\/12\/18 · 6:02 PM/);
+    assert.match(html, /TEST-123/);
+  }
+  assert.equal(globalThis.LuccaFormat.time('2026-12-18T22:02:00Z'),'12:02 AM');
+  assert.equal(globalThis.LuccaFormat.day('2026-12-18'),'2026/12/18');
 });

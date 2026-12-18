@@ -205,7 +205,7 @@
         if (!pill) return;
         if (state === 'synced') {
             pill.textContent = 'متزامن ✓';
-            pill.title = 'آخر مزامنة: ' + new Date(detail).toLocaleTimeString('ar-EG');
+            pill.title = 'آخر مزامنة: ' + global.LuccaFormat.time(detail);
             pill.dataset.state = 'ok';
         } else if (state === 'error') {
             pill.textContent = 'مزامنة معلّقة';

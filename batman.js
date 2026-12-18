@@ -10,8 +10,8 @@
     'use strict';
 
     const S = window.LuccaServices;
-    const money = (n) => (Number(n) || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 }) + ' ج.م';
-    const num = (n) => Number(n || 0).toLocaleString('ar-EG');
+    const money = (n) => global.LuccaFormat.money(n);
+    const num = (n) => global.LuccaFormat.number(n);
     /** جمع عربي مبسّط: ١ فاتورة / فاتورتين / ٣ فواتير / ١١ فاتورة */
     function plural(n, one, two, few, many) {
         const v = Number(n) || 0;

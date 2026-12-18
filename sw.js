@@ -10,6 +10,7 @@ const SHELL = [
   'index.html',
   'app.css?v=2.9.3',
   'app.js?v=2.9.3',
+  'format.js?v=2.9.3',
   'receipt.js?v=2.9.3',
   'vendor/qrcode.js?v=2.9.3',
   'db.js?v=2.9.3',

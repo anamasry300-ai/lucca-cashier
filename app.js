@@ -29,7 +29,8 @@
         if (text != null) n.textContent = text;
         return n;
     };
-    const money = (n) => (Number(n) || 0).toFixed(0) + ' ' + CURRENCY;
+    const F = window.LuccaFormat;
+    const money = (n) => F.money(n);
 
     /** الوقت اللي فات من فتح الطاولة — زي فوديكس. */
     function elapsed(iso) {
@@ -41,7 +42,7 @@
 
     function toast(msg, kind) {
         const t = $('#toast');
-        t.textContent = msg;
+        t.textContent = F.digits(msg);
         t.className = 'toast' + (kind ? ' ' + kind : '');
         t.hidden = false;
         clearTimeout(toast._t);
@@ -712,7 +713,7 @@
             if (extra) c.appendChild(el('div', 'muted', extra));
             return c;
         };
-        kpis.appendChild(kpi('إجمالي اليوم', money(r.total), r.day));
+        kpis.appendChild(kpi('إجمالي اليوم', money(r.total), F.day(r.day)));
         kpis.appendChild(kpi('كاش', money(r.byMethod.cash || 0)));
         kpis.appendChild(kpi('فيزا', money(r.byMethod.card || 0)));
         kpis.appendChild(kpi('تحويل', money(r.byMethod.transfer || 0)));
@@ -755,9 +756,12 @@
             r.payments.forEach((p) => {
                 const row = el('div', 'list-row');
                 const label = { cash: 'كاش', card: 'فيزا', transfer: 'تحويل' }[p.method] || p.method;
-                const t = new Date(p.paidAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+                const t = el('bdi', null, F.time(p.paidAt));
+                t.dir = 'ltr';
                 const by = (p.receivedBy && p.receivedBy.name) ? (' · ' + p.receivedBy.name) : '';
-                row.appendChild(el('span', null, t + ' — ' + (p.orderNumber || '') + ' — ' + label + by));
+                const meta = el('span');
+                meta.append(t, ' | ', el('bdi', null, F.digits(p.orderNumber)), ' | ', label + by);
+                row.appendChild(meta);
                 row.appendChild(el('strong', null, money(p.amount)));
                 payCard.appendChild(row);
             });
@@ -1479,7 +1483,7 @@
             list.innerHTML = '';
             return;
         }
-        const last = c.lastSyncAt ? new Date(c.lastSyncAt).toLocaleString('ar-EG') : 'لسه';
+        const last = c.lastSyncAt ? F.dateTime(c.lastSyncAt) : 'لسه';
         info.textContent = 'المطعم: ' + (c.restaurantName || '—') + ' • كود المطعم: ' + c.restaurantCode + ' • آخر مزامنة: ' + last;
         try {
             const res = await window.LuccaSync.devices();
@@ -1488,7 +1492,7 @@
                 const row = document.createElement('div');
                 row.className = 'device-row';
                 const nm = document.createElement('div');
-                nm.innerHTML = '<strong>' + (d.name || 'جهاز') + '</strong><span>' + (d.last_seen ? new Date(d.last_seen).toLocaleString('ar-EG') : 'لسه') + (d.id === res.current ? ' • الجهاز ده' : '') + '</span>';
+                nm.innerHTML = '<strong>' + (d.name || 'جهاز') + '</strong><span>' + (d.last_seen ? F.dateTime(d.last_seen) : 'لسه') + (d.id === res.current ? ' • الجهاز ده' : '') + '</span>';
                 row.appendChild(nm);
                 if (d.revoked) {
                     const badge = document.createElement('span');
@@ -1524,7 +1528,7 @@
 
             const snaps = await S.backup.snapshots();
             const last = snaps && snaps.length ? snaps[snaps.length - 1] : null;
-            set('#stBackup', last ? new Date(last.at || last.id).toLocaleString('ar-EG') : 'مفيش');
+            set('#stBackup', last ? F.dateTime(last.at || last.id) : 'مفيش');
 
             const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
             set('#stSize', est && est.usage ? (Math.round((est.usage / 1048576) * 10) / 10) + ' ميجا' : '—');
