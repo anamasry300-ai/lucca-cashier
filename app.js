@@ -504,7 +504,47 @@
 
     function showReceipt(result) {
         $('#receiptPrint').innerHTML = receiptHtml(result);
+        const refundBtn = $('#btnRefund');
+        if (refundBtn) {
+            const canRefund = A.isManager() && result && result.order && (result.order.paidTotal || 0) > 0;
+            refundBtn.hidden = !canRefund;
+        }
         $('#receiptModal').hidden = false;
+    }
+
+    // ================== الاسترداد ==================
+    function openRefund() {
+        const result = state.lastReceipt;
+        if (!result || !result.order) return;
+        const paid = Math.max(0, result.order.paidTotal || 0);
+        state.refund = { orderId: result.order.id, method: result.order.paymentMethod || 'cash' };
+        $('#refundMax').textContent = 'المدفوع القابل للاسترداد: ' + money(paid);
+        $('#refundAmount').value = String(paid);
+        $('#refundReason').value = '';
+        document.querySelectorAll('#refundMethods .pay-method').forEach((b) => {
+            b.classList.toggle('active', b.dataset.method === state.refund.method);
+        });
+        $('#refundModal').hidden = false;
+        $('#refundReason').focus();
+    }
+
+    async function confirmRefund() {
+        const btn = $('#refundConfirm');
+        btn.disabled = true;
+        btn.textContent = 'جاري الاسترداد…';
+        try {
+            const amount = S.num.parse($('#refundAmount').value || 0);
+            const res = await S.order.refund(state.refund.orderId, amount, state.refund.method, $('#refundReason').value);
+            $('#refundModal').hidden = true;
+            $('#receiptModal').hidden = true;
+            await renderTables();
+            toast(res.full ? ('تم استرداد ' + money(res.refunded) + ' وإرجاع المخزون ✓') : ('تم استرداد ' + money(res.refunded) + ' — المتبقي مدفوع ' + money(res.remainingPaid)), 'ok');
+        } catch (e) {
+            toast(e.message || 'تعذر الاسترداد', 'error');
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'تأكيد الاسترداد';
+        }
     }
 
     async function printReceipt() {
@@ -1046,6 +1086,15 @@
         $('#btnConnectPrinter').onclick = connectPrinter;
         $('#btnTestPrint').onclick = testPrint;
         $('#btnPrintReceipt').onclick = printReceipt;
+        $('#btnRefund').onclick = openRefund;
+        $('#refundCancel').onclick = () => { $('#refundModal').hidden = true; };
+        $('#refundConfirm').onclick = confirmRefund;
+        document.querySelectorAll('#refundMethods .pay-method').forEach((b) => {
+            b.onclick = () => {
+                state.refund.method = b.dataset.method;
+                document.querySelectorAll('#refundMethods .pay-method').forEach((x) => x.classList.toggle('active', x === b));
+            };
+        });
         $('#btnCloseReceipt').onclick = async () => {
             $('#receiptModal').hidden = true;
             await renderTables();

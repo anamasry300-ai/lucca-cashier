@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.9.2">
+<link rel="stylesheet" href="app.css?v=2.0.0">
 </head>
 <body>
 
@@ -140,6 +140,30 @@
         </div>
     </div>
 </section>
+
+<!-- ============ مودال الاسترداد ============ -->
+<div class="modal" id="refundModal" hidden>
+    <div class="modal-card">
+        <h2>استرداد</h2>
+        <div class="pay-total" id="refundMax">0 ج.م</div>
+        <label class="pay-amount-row">المبلغ المسترد
+            <input type="number" id="refundAmount" inputmode="decimal" min="0" step="1" placeholder="0">
+        </label>
+        <label class="pay-amount-row">سبب الاسترداد
+            <input type="text" id="refundReason" placeholder="مثال: العميل غيّر رأيه / خطأ في الطلب">
+        </label>
+        <div class="pay-methods" id="refundMethods">
+            <button class="btn pay-method" data-method="cash" type="button">💵 كاش</button>
+            <button class="btn pay-method" data-method="card" type="button">💳 فيزا</button>
+            <button class="btn pay-method" data-method="transfer" type="button">🏦 تحويل</button>
+        </div>
+        <div class="modal-actions">
+            <button class="btn ghost" id="refundCancel" type="button">رجوع</button>
+            <button class="btn pay" id="refundConfirm" type="button">تأكيد الاسترداد</button>
+        </div>
+        <p class="muted" id="refundHint">الاسترداد بيسجل دفعة سالبة — مفيش أي دفعة قديمة بتتمسح.</p>
+    </div>
+</div>
 
 <!-- ============ المخزون ============ -->
 <section id="screen-stock" class="screen">
@@ -287,6 +311,7 @@
         <div class="modal-actions">
             <button class="btn" id="btnThermalPrint" type="button">🖨️ طباعة حرارية</button>
             <button class="btn ghost" id="btnPrintReceipt" type="button">طباعة من المتصفح</button>
+            <button class="btn ghost" id="btnRefund" type="button" hidden>↩️ استرداد</button>
             <button class="btn" id="btnCloseReceipt" type="button">رجوع للطاولات</button>
         </div>
     </div>
@@ -363,13 +388,13 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="menu.js?v=1.9.2"></script>
-<script src="db.js?v=1.9.2"></script>
-<script src="auth.js?v=1.9.2"></script>
-<script src="services.js?v=1.9.2"></script>
-<script src="printer.js?v=1.9.2"></script>
-<script src="stock.js?v=1.9.2"></script>
-<script src="batman.js?v=1.9.2"></script>
-<script src="app.js?v=1.9.2"></script>
+<script src="menu.js?v=2.0.0"></script>
+<script src="db.js?v=2.0.0"></script>
+<script src="auth.js?v=2.0.0"></script>
+<script src="services.js?v=2.0.0"></script>
+<script src="printer.js?v=2.0.0"></script>
+<script src="stock.js?v=2.0.0"></script>
+<script src="batman.js?v=2.0.0"></script>
+<script src="app.js?v=2.0.0"></script>
 </body>
 </html>

@@ -196,6 +196,26 @@
             return this.pay(orderId, method, null, received);
         },
 
+        /**
+         * استرداد مبلغ من طلب مدفوع (مدير بس، بسبب إجباري).
+         * amount = null → استرداد كل المدفوع.
+         */
+        async refund(orderId, amount, method, reason) {
+            guardManager();
+            const why = String(reason || '').trim();
+            if (why.length < 3) fail('اكتب سبب الاسترداد (٣ حروف على الأقل)');
+            const order = await Repo.getOrder(orderId);
+            if (!order) fail('الطلب غير موجود');
+            const paidTotal = Math.round((Number(order.paidTotal) || 0) * 100) / 100;
+            if (paidTotal <= 0) fail('مفيش مبلغ مدفوع على الطلب يسترد');
+            const wantsAll = amount == null || amount === '';
+            const value = wantsAll ? paidTotal : validate.money(amount, 'مبلغ الاسترداد');
+            if (!(value > 0)) fail('مبلغ الاسترداد لازم يكون أكبر من صفر');
+            if (value > paidTotal + 0.001) fail('مبلغ الاسترداد أكبر من المدفوع (' + paidTotal + ')');
+            const m = method ? validate.method(method) : (order.paymentMethod || 'cash');
+            return Repo.refundOrder(orderId, value, m, why);
+        },
+
         /** كل دفعات الطلب. */
         async payments(orderId) {
             guardLogin();

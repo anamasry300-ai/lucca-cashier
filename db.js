@@ -456,6 +456,84 @@
         });
     }
 
+    /**
+     * استرداد مبلغ من طلب مدفوع.
+     * - بيسجل دفعة سالبة (append-only) — مفيش حذف لأي دفعة قديمة.
+     * - استرداد كامل بيرجّع المخزون وبيحوّل حالة الطلب لـrefunded.
+     * - استرداد جزئي بيسيب الطلب settled والمبلغ المدفوع بيقل.
+     */
+    async function refundOrder(orderId, amount, method, reason) {
+        const deviceId = await getDeviceId();
+        return run(['orders', 'order_items', 'payments', 'outbox', 'audit', 'settings', 'ingredients', 'recipes', 'stock_moves'], 'readwrite', async (s) => {
+            const order = await reqToPromise(s.orders.get(orderId));
+            if (!order) throw new Error('الطلب غير موجود');
+            const paidTotal = Math.round((Number(order.paidTotal) || 0) * 100) / 100;
+            if (paidTotal <= 0) throw new Error('مفيش مبلغ مدفوع على الطلب يسترد');
+            const value = Math.min(Math.round((Number(amount) || 0) * 100) / 100, paidTotal);
+            if (!(value > 0)) throw new Error('مبلغ الاسترداد لازم يكون أكبر من صفر');
+
+            const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
+            const now = new Date();
+            const seqRow = await reqToPromise(s.settings.get('paymentSeq'));
+            const pseq = (seqRow ? seqRow.value : 0) + 1;
+            s.settings.put({ key: 'paymentSeq', value: pseq });
+
+            const refund = {
+                id: deviceId + '-r' + String(pseq).padStart(6, '0'),
+                orderId: orderId,
+                orderNumber: order.orderNumber,
+                method: method || order.paymentMethod || 'cash',
+                amount: -value,
+                paidAt: now.toISOString(),
+                day: dayKey(now),
+                deviceId: deviceId,
+                seq: pseq,
+                type: 'refund',
+                reason: reason || '',
+                receivedBy: actor(),
+                refundOf: orderId
+            };
+            s.payments.put(refund);
+
+            order.paidTotal = Math.round((paidTotal - value) * 100) / 100;
+            order.refundedTotal = Math.round(((Number(order.refundedTotal) || 0) + value) * 100) / 100;
+            const full = order.paidTotal <= 0.001;
+            if (full) {
+                order.status = 'refunded';
+                order.refundedAt = now.toISOString();
+                order.refundedBy = actor();
+            }
+            s.orders.put(order);
+
+            // استرداد كامل لطلب كان متحصل → نرجّع المخزون اللي اتخصم
+            if (full && order.settledAt) {
+                const recipes = await reqToPromise(s.recipes.getAll());
+                const byProduct = {};
+                recipes.forEach((r) => { byProduct[r.productId] = r; });
+                for (const it of items) {
+                    const rec = byProduct[it.productId];
+                    if (!rec || !(rec.lines || []).length) continue;
+                    for (const line of rec.lines) {
+                        const ing = await reqToPromise(s.ingredients.get(line.ingredientId));
+                        if (!ing) continue;
+                        const back = Number(line.qty || 0) * Number(it.qty || 0);
+                        if (!back) continue;
+                        ing.stock = Math.round((Number(ing.stock || 0) + back) * 1000) / 1000;
+                        s.ingredients.put(ing);
+                        s.stock_moves.put({ id: uid('mv'), ingredientId: ing.id, qty: back, type: 'refund', ref: orderId, at: now.toISOString(), day: dayKey(now) });
+                        s.outbox.put({ id: uid('ob'), entity: 'ingredients', entityId: ing.id, op: 'upsert', payload: ing, at: now.toISOString(), synced: 0 });
+                    }
+                }
+            }
+
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: order, at: now.toISOString(), synced: 0 });
+            s.outbox.put({ id: uid('ob'), entity: 'payments', entityId: refund.id, op: 'upsert', payload: refund, at: now.toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: now.toISOString(), action: full ? 'order.refund.full' : 'order.refund.partial', orderId: orderId, detail: value + ' · ' + (reason || ''), by: actor() });
+
+            return { order: order, payment: refund, items: items, full: full, refunded: value, remainingPaid: order.paidTotal };
+        });
+    }
+
     /** دفع كامل بالباقي كله (توافق للخلف). */
     async function settleOrder(orderId, method, received) {
         return addPayment(orderId, method, null, received);
@@ -1037,6 +1115,7 @@
         setDiscount,
         settleOrder,
         addPayment,
+        refundOrder,
         paymentsForOrder,
         voidOrder,
         markPrinted,
