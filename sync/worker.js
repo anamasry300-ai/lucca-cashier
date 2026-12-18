@@ -161,7 +161,17 @@ export default {
         for (const c of changes) {
           if (!c || !c.entity || !c.entityId) continue;
           if (c.entity === 'orders' && c.payload && c.payload.tableId && c.payload.status === 'open') {
-            const other = await env.DB.prepare("SELECT payload FROM changes WHERE restaurant_id = ? AND entity = 'orders' AND entity_id != ? AND json_extract(payload, '$.tableId') = ? AND json_extract(payload, '$.status') = 'open' ORDER BY seq DESC LIMIT 1").bind(auth.device.restaurant_id, c.entityId, c.payload.tableId).first();
+            const other = await env.DB.prepare(`SELECT o.payload FROM changes o
+              WHERE o.restaurant_id = ? AND o.entity = 'orders' AND o.entity_id != ?
+                AND json_extract(o.payload, '$.tableId') = ? AND json_extract(o.payload, '$.status') = 'open'
+                AND NOT EXISTS (SELECT 1 FROM changes newer WHERE newer.restaurant_id = o.restaurant_id
+                  AND newer.entity = 'orders' AND newer.entity_id = o.entity_id AND newer.seq > o.seq)
+                AND (COALESCE(json_extract(o.payload, '$.total'), 0) <= 0 OR
+                  COALESCE((SELECT SUM(ROUND(json_extract(p.payload, '$.amount') * 100)) FROM changes p
+                    WHERE p.restaurant_id = o.restaurant_id AND p.entity = 'payments'
+                      AND json_extract(p.payload, '$.orderId') = o.entity_id), 0)
+                    < ROUND(json_extract(o.payload, '$.total') * 100))
+              ORDER BY o.seq DESC LIMIT 1`).bind(auth.device.restaurant_id, c.entityId, c.payload.tableId).first();
             if (other) {
               const keep = JSON.parse(other.payload);
               conflicts.push({ type: 'table_claimed', tableId: c.payload.tableId, orderId: c.entityId, keepOrderId: keep.id });

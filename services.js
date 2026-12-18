@@ -172,7 +172,7 @@
             const order = await Repo.getOrder(orderId);
             if (!order) fail('الطلب غير موجود');
             if (order.status === 'settled') fail('الطلب متسجل بالكامل — مينفعش يتحصل تاني');
-            if (order.status === 'void') fail('الطلب ملغي');
+            if (order.status !== 'open') fail('الطلب مش مفتوح للتحصيل');
             if (!(order.items || []).length) fail('مفيش أصناف في الطلب');
 
             const total = validate.money(order.total, 'إجمالي الطلب');

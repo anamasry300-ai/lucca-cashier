@@ -136,6 +136,7 @@
     async function loadOrder(orderId) {
         const order = await S.order.get(orderId);
         if (!order) { toast('الطلب غير موجود', 'error'); return; }
+        if (order.status !== 'open') { toast('الطلب مش مفتوح للتحصيل', 'error'); await renderTables(); return; }
         state.order = order;
         state.activeCategory = state.activeCategory || (state.categories[0] && state.categories[0].id);
         $('#orderTitle').textContent = order.tableId != null ? ('طاولة ' + order.tableId) : (order.type === 'delivery' ? 'دليفري' : 'تيك أواي');
@@ -417,6 +418,7 @@
     }
 
     async function confirmPay() {
+        if (!state.pay) return;
         const { method, orderId } = state.pay;
         if (!method || !orderId) return;
         const btn = $('#payConfirm');
@@ -1174,6 +1176,7 @@
     async function boot() {
         try {
             await DB.openDb();
+            await DB.repairPaymentOrdersOnce();
             await DB.seedIfEmpty(window.LUCCA_MENU || []);
 
             // بوابة الدخول: أول تشغيل = إنشاء مدير، بعدها جلسة محفوظة أو كود
@@ -1194,6 +1197,7 @@
             }
             window.addEventListener('online', () => { flushVoiceQueue(); });
             await startApp();
+            if (window.LuccaSync) window.LuccaSync.start();
             // نسخة أمان لو الداتابيز اتحدّثت من إصدار قديم + إفراغ طابور الصوت
             try {
                 const from = DB.upgradeFrom ? DB.upgradeFrom() : 0;
@@ -1363,6 +1367,40 @@
     });
 
     window.LuccaApp = {
+        async onSyncApplied() {
+            if (!A.currentUser() || !$('#authScreen').hidden) return;
+            if (state.order && $('#screen-order').classList.contains('active')) {
+                const previous = state.order;
+                const fresh = await S.order.get(previous.id);
+                if (!state.order || state.order.id !== previous.id) return;
+                if (!fresh || fresh.status !== 'open') {
+                    $('#payModal').hidden = true;
+                    state.pay = null;
+                    state.order = null;
+                    showScreen('screen-tables');
+                    toast(fresh && fresh.status === 'settled' ? 'الطلب اتحصّل بالكامل على الأجهزة' : 'حالة الطلب اتغيرت على جهاز تاني', 'ok');
+                } else {
+                    if (fresh.paidTotal !== previous.paidTotal || fresh.total !== previous.total) {
+                        $('#payModal').hidden = true;
+                        state.pay = null;
+                    }
+                    state.order = fresh;
+                    renderCart();
+                }
+            }
+            if ($('#screen-tables').classList.contains('active')) {
+                await renderTables();
+                const notice = $('#toast');
+                const last = state.lastReceipt;
+                if (!notice.hidden && notice.textContent.startsWith('تم تسجيل دفعة ') && last && !last.settled && last.order) {
+                    const synced = await S.order.get(last.order.id);
+                    if (synced && synced.status === 'settled') {
+                        toast('الطلب اتحصّل بالكامل بعد المزامنة: ' + money(synced.paidTotal) + ' · المتبقي صفر', 'ok');
+                    }
+                }
+            }
+            if ($('#screen-report').classList.contains('active') && A.isManager()) await renderReport();
+        },
         onSyncConflict: (conflicts) => {
             if (!conflicts || !conflicts.length) return;
             const c = conflicts[0];

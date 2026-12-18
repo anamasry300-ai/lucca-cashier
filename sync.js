@@ -154,7 +154,8 @@
             merged[dropId] = true;
             if (res) conflicts.push({ type: 'table_merged', tableId: cand.tableId, kept: keepId, merged: dropId, moved: res.moved, total: res.total });
         }
-        c.lastSeq = res.seq || c.lastSeq;
+        const received = res.changes || [];
+        if (received.length) c.lastSeq = received[received.length - 1].seq;
         await saveCfg(c);
         return { pulled: applied, conflicts: conflicts };
     }
@@ -185,6 +186,9 @@
             const allConflicts = (p.conflicts || []).concat(q.conflicts || []);
             if (allConflicts.length && typeof global.LuccaApp !== 'undefined') {
                 global.LuccaApp.onSyncConflict && global.LuccaApp.onSyncConflict(allConflicts);
+            }
+            if (q.pulled > 0 && global.LuccaApp?.onSyncApplied) {
+                try { await global.LuccaApp.onSyncApplied(); } catch (e) { console.error('sync_view_refresh', e); }
             }
             return { pushed: p.pushed, pulled: q.pulled };
         } catch (e) {

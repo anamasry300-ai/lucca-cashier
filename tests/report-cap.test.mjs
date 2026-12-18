@@ -111,3 +111,35 @@ test('overlapping table visits on two devices warn; sequential visits do not', a
   const result = await DB().dayReport(day);
   assert.deepEqual(result.doubleOpened, [{ tableId: 7, devices: 2 }]);
 });
+
+test('synced payment rows close a partially paid invoice and a stale order cannot reopen it', async () => {
+  const o = await makeInvoice(5, 2);
+  await S.order.pay(o.id, 'cash', 80, 80);
+  const local = await S.order.get(o.id);
+  assert.equal(local.status, 'open');
+  const remote = payment(o, 'remote-close-device', 80);
+  await DB().applyRemote('payments', remote);
+  await DB().applyRemote('orders', { ...local, updatedAt: new Date(Date.now() + 1000).toISOString() });
+  await DB().applyRemote('payments', remote);
+  await DB().applyRemote('payments', payment(o, 'remote-extra-device', 80));
+  const closed = await S.order.get(o.id);
+  assert.equal(closed.status, 'settled');
+  assert.equal(closed.paidTotal, 160);
+  assert.equal(closed.total - closed.paidTotal, 0);
+  assert.equal(closed.paymentCount, 3, 'a real excess payment stays in the ledger');
+  assert.equal((await S.order.payments(o.id)).length, 3);
+  assert.equal(await DB().getOpenOrderForTable(5), null);
+  await assert.rejects(() => S.order.pay(o.id, 'cash', 80, 80), /بالكامل/);
+  assert.equal((await DB().dayReport(o.day)).excess.find(x => x.orderId === o.id).excess, 80);
+});
+
+test('reconciliation preserves both voided and merged orders', async () => {
+  for (const [table,status] of [[6,'void'],[4,'merged']]) {
+    const o = await makeInvoice(table, 1);
+    await DB().applyRemote('orders', { ...o, status });
+    await DB().applyRemote('payments', payment(o, 'remote-' + status, 80));
+    const after = await S.order.get(o.id);
+    assert.equal(after.status, status);
+    assert.equal(after.paidTotal, o.paidTotal);
+  }
+});

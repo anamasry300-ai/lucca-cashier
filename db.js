@@ -379,13 +379,14 @@
             const order = await reqToPromise(s.orders.get(orderId));
             if (!order) throw new Error('الطلب غير موجود');
             if (order.status === 'settled') throw new Error('الطلب متسجل بالكامل — مينفعش يتحصل تاني');
-            if (order.status === 'void') throw new Error('الطلب ملغي');
+            if (order.status !== 'open') throw new Error('الطلب مش مفتوح للتحصيل');
 
             const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
             if (!items.length) throw new Error('مفيش أصناف في الطلب');
 
             const total = Math.max(0, Number(order.total) || 0);
-            const paidBefore = Number(order.paidTotal) || 0;
+            const recorded = await reqToPromise(s.payments.index('orderId').getAll(orderId));
+            const paidBefore = recorded.length ? paymentBalance(order, recorded).paid / 100 : Number(order.paidTotal) || 0;
             const remaining = Math.max(0, Math.round((total - paidBefore) * 100) / 100);
             if (remaining <= 0) throw new Error('الطلب مسدد بالكامل');
 
@@ -421,7 +422,7 @@
             s.payments.put(payment);
 
             order.paidTotal = Math.round((paidBefore + applied) * 100) / 100;
-            order.paymentCount = (Number(order.paymentCount) || 0) + 1;
+            order.paymentCount = (recorded.length ? recorded.filter((p) => Number(p.amount) > 0).length : Number(order.paymentCount) || 0) + 1;
             order.paymentMethod = method;
             if (settledNow) {
                 order.status = 'settled';
@@ -1103,26 +1104,68 @@
 
     const REMOTE_STORES = { orders: 'orders', order_items: 'order_items', payments: 'payments', products: 'products', ingredients: 'ingredients', users: 'users', settings: 'settings' };
 
-    /** بيدمج تغيير جاي من السيرفر — الأحدث بيكسب، ومفيش حذف. */
+    function paymentBalance(order, rows) {
+        const cents = (amount) => Math.round((Number(amount) || 0) * 100);
+        const total = Math.max(0, cents(order.total));
+        const net = rows.reduce((sum, p) => sum + cents(p.amount), 0);
+        return { total, net, paid: Math.min(total, Math.max(0, net)) };
+    }
+
+    async function reconcilePaymentOrder(s, id) {
+        const order = await reqToPromise(s.orders.get(id));
+        if (!order || !['open', 'settled'].includes(order.status)) return false;
+        const rows = await reqToPromise(s.payments.index('orderId').getAll(id));
+        // Older backups can contain paid order snapshots with no matching payment rows.
+        if (!rows.length) return false;
+        const balance = paymentBalance(order, rows);
+        const count = rows.filter((p) => Number(p.amount) > 0).length;
+        const fullyPaid = order.status === 'open' && balance.total > 0 && balance.paid >= balance.total;
+        if (!fullyPaid && order.paidTotal === balance.paid / 100 && order.paymentCount === count) return false;
+        order.paidTotal = balance.paid / 100;
+        order.paymentCount = count;
+        if (fullyPaid) {
+            const latest = rows.filter((p) => Number(p.amount) > 0).sort((a, b) =>
+                String(a.paidAt || '').localeCompare(String(b.paidAt || '')) || a.id.localeCompare(b.id)).pop();
+            order.status = 'settled';
+            order.settledAt = latest.paidAt || order.updatedAt || order.openedAt;
+            order.settledDay = latest.day || order.day;
+            order.settledBy = latest.receivedBy || null;
+            order.paymentMethod = latest.method;
+            order.totalPaid = balance.paid / 100;
+            order.change = Number(latest.change) || 0;
+        }
+        // The ledger replicates. Do not enqueue this derived snapshot or deduct stock on every receiving device.
+        s.orders.put(order);
+        return true;
+    }
+
+    async function repairPaymentOrdersOnce() {
+        return run(['orders', 'payments', 'settings'], 'readwrite', async (s) => {
+            const key = 'orderPaymentLedgerReconciled';
+            if (await reqToPromise(s.settings.get(key))) return;
+            const ids = await reqToPromise(s.orders.index('status').getAllKeys('open'));
+            for (const id of ids) await reconcilePaymentOrder(s, id);
+            s.settings.put({ key, value: true });
+        });
+    }
+
+    /** Apply a remote order/payment and derive its payment state in the same transaction. */
     async function applyRemote(entity, payload) {
         const store = REMOTE_STORES[entity];
-        if (!store || !payload || !payload.id) return { applied: false, reason: 'unknown' };
-        return run([store], 'readwrite', (s) => {
-            const rq = s[store].get(payload.id);
-            return new Promise((resolve) => {
-                rq.onsuccess = () => {
-                    const cur = rq.result;
-                    const incomingAt = payload.updatedAt || payload.at || payload.settledAt || payload.openedAt || '';
-                    const curAt = cur ? (cur.updatedAt || cur.at || cur.settledAt || cur.openedAt || '') : '';
-                    if (!cur || String(incomingAt) >= String(curAt)) {
-                        s[store].put(payload);
-                        resolve({ applied: true, isNew: !cur });
-                    } else {
-                        resolve({ applied: false, reason: 'older' });
-                    }
-                };
-                rq.onerror = () => resolve({ applied: false, reason: 'error' });
-            });
+        if (!store || !payload || !payload.id || (entity === 'payments' && !payload.orderId)) return { applied: false, reason: 'unknown' };
+        const related = entity === 'orders' || entity === 'payments';
+        return run(related ? ['orders', 'payments'] : [store], 'readwrite', async (s) => {
+            const cur = await reqToPromise(s[store].get(payload.id));
+            if (entity === 'payments' && cur) return { applied: false, reason: 'exists' };
+            const incomingAt = payload.updatedAt || payload.at || payload.settledAt || payload.openedAt || '';
+            const curAt = cur ? (cur.updatedAt || cur.at || cur.settledAt || cur.openedAt || '') : '';
+            if (!cur || String(incomingAt) >= String(curAt)) {
+                s[store].put(payload);
+                if (related) await reconcilePaymentOrder(s, entity === 'payments' ? payload.orderId : payload.id);
+                return { applied: true, isNew: !cur };
+            }
+            if (related) await reconcilePaymentOrder(s, entity === 'payments' ? payload.orderId : payload.id);
+            return { applied: false, reason: 'older' };
         });
     }
 
@@ -1413,6 +1456,7 @@
         pendingOutbox,
         markSynced,
         applyRemote,
+        repairPaymentOrdersOnce,
         enqueueAllForMigration,
         queueVoice,
         listVoiceQueue,
