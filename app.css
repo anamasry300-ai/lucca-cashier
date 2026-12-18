@@ -418,9 +418,11 @@ main{padding:20px;max-width:1400px;margin:0 auto}
 .bm-close{width:38px;height:38px;border-radius:12px;border:1px solid var(--line);background:#fff;color:var(--ink-2);cursor:pointer;font-size:1rem;}
 .bm-drawer .batman-log{flex:1;max-height:none;overflow:auto;display:grid;gap:10px;padding:4px 2px;}
 .bm-drawer .batman-chips{margin:0;flex-wrap:wrap;}
-.bm-drawer .batman-input{display:flex;gap:8px;align-items:center;}
+.bm-drawer .batman-input{display:flex;gap:8px;align-items:center;flex-wrap:nowrap;}
+.bm-drawer .batman-input input{min-width:0;}
+.bm-drawer .batman-input .btn{flex:0 0 auto;padding:0 14px;}
 .bm-drawer .batman-input input{min-height:48px;}
-.bm-mic{width:48px;height:48px;border-radius:14px;border:1px solid var(--line);background:#fff;font-size:1.15rem;cursor:pointer;}
+.bm-mic{width:44px;height:44px;flex:0 0 44px;border-radius:14px;border:1px solid var(--line);background:#fff;font-size:1.15rem;cursor:pointer;}
 .bm-mic.recording{background:var(--busy-bg);border-color:var(--busy);animation:pulse 1s infinite;}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.55}}
 body.bm-open .bm-fab{display:none;}
