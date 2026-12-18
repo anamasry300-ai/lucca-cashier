@@ -338,7 +338,8 @@
     }
 
     async function setDiscount(orderId, amount) {
-        return run(['orders', 'outbox'], 'readwrite', async (s) => {
+        // لازم order_items في نطاق المعاملة لأن recalcOrder بيقرأ بنود الطلب
+        return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
             const order = await reqToPromise(s.orders.get(orderId));
             if (!order) throw new Error('الطلب غير موجود');
             order.discount = Math.max(0, Number(amount) || 0);
