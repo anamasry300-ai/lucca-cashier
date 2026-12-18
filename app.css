@@ -428,3 +428,29 @@ body.bm-open .bm-fab{display:none;}
   .bm-drawer{width:100%;inset-block:0;padding:12px;}
   .bm-fab{width:52px;height:52px;bottom:86px;}
 }
+
+/* ================= مقاسات الموبايل: أيقونات أصغر مع مساحة لمس كافية ================= */
+@media (max-width:640px){
+  .bm-fab{width:44px;height:44px;font-size:1.15rem;bottom:84px;inset-inline-start:12px;}
+  .topbar{padding:8px 10px;gap:6px;}
+  .topbar .btn.ghost{padding:0 10px;min-height:40px;font-size:.85rem;}
+  .brand{font-size:1rem;letter-spacing:1px;}
+  .nav-manager{gap:6px;}
+  .section-head h1{font-size:1.15rem;}
+  .section-head .btn{min-height:40px;padding:0 12px;font-size:.9rem;}
+  .kpi-strip{gap:8px;}
+  .kpi-mini{padding:10px 12px;}
+  .kpi-mini .val{font-size:1.2rem;}
+  .table-card .num{font-size:1.5rem;}
+  .cart-bar{padding:8px 12px calc(8px + env(safe-area-inset-bottom));gap:8px;}
+  .cart-bar .btn{min-height:44px;padding:0 14px;}
+  .chip{min-height:38px;padding:0 12px;font-size:.85rem;}
+  .pay-method{min-height:64px;font-size:.95rem;}
+  .bm-drawer .bm-title{font-size:.98rem;}
+  .bm-close{width:36px;height:36px;}
+}
+@media (max-width:380px){
+  .topbar .btn.ghost{padding:0 8px;font-size:.8rem;}
+  .brand{font-size:.9rem;}
+  .kpi-mini .label{font-size:.7rem;}
+}
