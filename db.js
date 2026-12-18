@@ -491,6 +491,41 @@
         });
     }
 
+    /** الأكثر مبيعاً: عدد الوحدات لكل صنف من الأوردرات المدفوعة. */
+    async function productSales(limitDays) {
+        const db = await openDb();
+        const tx = db.transaction(['orders', 'order_items'], 'readonly');
+        const orders = await reqToPromise(tx.objectStore('orders').getAll());
+        const settled = orders.filter((o) => o.status === 'settled');
+        const items = await reqToPromise(tx.objectStore('order_items').getAll());
+        const settledIds = {};
+        settled.forEach((o) => { settledIds[o.id] = true; });
+        const byProduct = {};
+        items.forEach((it) => {
+            if (!settledIds[it.orderId]) return;
+            const k = it.productId;
+            if (!byProduct[k]) byProduct[k] = { productId: k, name: it.name, qty: 0, revenue: 0 };
+            byProduct[k].qty += it.qty || 0;
+            byProduct[k].revenue += (it.price || 0) * (it.qty || 0);
+        });
+        return Object.values(byProduct).sort((a, b) => b.qty - a.qty);
+    }
+
+    /** ملخص سريع للشاشة الرئيسية: مشغول/مفتوح/فواتير النهاردة. */
+    async function dashboard() {
+        const db = await openDb();
+        const tx = db.transaction(['orders', 'payments'], 'readonly');
+        const orders = await reqToPromise(tx.objectStore('orders').getAll());
+        const payments = await reqToPromise(tx.objectStore('payments').index('day').getAll(dayKey()));
+        const open = orders.filter((o) => o.status === 'open');
+        return {
+            busy: open.filter((o) => o.tableId != null).length,
+            openTotal: open.reduce((s, o) => s + (o.total || 0), 0),
+            todayInvoices: payments.length,
+            todayTotal: payments.reduce((s, p) => s + (p.amount || 0), 0)
+        };
+    }
+
     // ---------- المستخدمون ----------
     async function listUsers() {
         const db = await openDb();
@@ -617,6 +652,8 @@
         seedIfEmpty,
         listTables,
         listUsers,
+        productSales,
+        dashboard,
         getUser,
         findUserByName,
         saveUser,

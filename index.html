@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.2.1">
+<link rel="stylesheet" href="app.css?v=1.3.0">
 </head>
 <body>
 
@@ -40,6 +40,11 @@
             <button class="btn" id="btnDelivery" type="button">🛵 دليفري</button>
         </div>
     </div>
+    <div class="kpi-strip" id="tablesKpis">
+        <div class="kpi-mini"><div class="lbl">طاولات مشغولة</div><div class="val" id="kpiBusy">0</div></div>
+        <div class="kpi-mini"><div class="lbl">إجمالي مفتوح</div><div class="val" id="kpiOpenTotal">0 ج.م</div></div>
+        <div class="kpi-mini"><div class="lbl">فواتير اليوم</div><div class="val" id="kpiToday">0</div></div>
+    </div>
     <div id="tablesGrid" class="tables-grid"></div>
     <div id="openOrdersWrap" class="open-orders" hidden>
         <h2>طلبات مفتوحة بدون طاولة</h2>
@@ -50,7 +55,7 @@
 <!-- ============ شاشة الأوردر ============ -->
 <section id="screen-order" class="screen">
     <div class="section-head">
-        <button class="btn ghost" id="btnBackTables" type="button">← رجوع</button>
+        <button class="btn ghost" id="btnBackTables" type="button">← الطاولات</button>
         <h1 id="orderTitle">طاولة</h1>
         <div class="head-actions">
             <button class="btn danger ghost" id="btnVoidOrder" type="button">إلغاء الطلب</button>
@@ -59,6 +64,7 @@
 
     <div class="order-layout">
         <div class="menu-pane">
+            <div id="popularRow" class="popular-row"></div>
             <input type="search" id="searchBox" class="search" placeholder="ابحث عن صنف…" autocomplete="off">
             <div id="catTabs" class="cat-tabs"></div>
             <div id="productsGrid" class="products-grid"></div>
@@ -77,7 +83,7 @@
                 </div>
                 <div class="row total"><span>الإجمالي</span><span id="cartTotal">0 ج.م</span></div>
             </div>
-            <button class="btn pay" id="btnPay" type="button">💰 طلب الحساب</button>
+            <button class="btn pay" id="btnPay" type="button">💰 دفع</button>
         </aside>
     </div>
 </section>
@@ -240,7 +246,7 @@
         <div class="modal-actions">
             <button class="btn" id="btnThermalPrint" type="button">🖨️ طباعة حرارية</button>
             <button class="btn ghost" id="btnPrintReceipt" type="button">طباعة من المتصفح</button>
-            <button class="btn ghost" id="btnCloseReceipt" type="button">تمام</button>
+            <button class="btn" id="btnCloseReceipt" type="button">رجوع للطاولات</button>
         </div>
     </div>
 </div>
@@ -305,13 +311,22 @@
     </div>
 </div>
 
+<div class="cart-bar" id="cartBar">
+    <div class="info">
+        <div class="l1" id="cartBarCount">0 صنف</div>
+        <div class="l2" id="cartBarTotal">0 ج.م</div>
+    </div>
+    <button class="btn ghost" id="btnCartSheet" type="button">🧾 الطلب</button>
+    <button class="btn pay" id="btnPayBar" type="button">دفع</button>
+</div>
+
 <div id="toast" class="toast" hidden></div>
 
-<script src="menu.js?v=1.2.1"></script>
-<script src="db.js?v=1.2.1"></script>
-<script src="auth.js?v=1.2.1"></script>
-<script src="services.js?v=1.2.1"></script>
-<script src="printer.js?v=1.2.1"></script>
-<script src="app.js?v=1.2.1"></script>
+<script src="menu.js?v=1.3.0"></script>
+<script src="db.js?v=1.3.0"></script>
+<script src="auth.js?v=1.3.0"></script>
+<script src="services.js?v=1.3.0"></script>
+<script src="printer.js?v=1.3.0"></script>
+<script src="app.js?v=1.3.0"></script>
 </body>
 </html>

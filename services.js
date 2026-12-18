@@ -69,6 +69,15 @@
         },
         async recent(limit) { return Repo.recentOrders(limit || 50); },
 
+        /** ملخص الشاشة الرئيسية — متاح للكاشير (معلومات تشغيل مش تقرير مالي). */
+        async dashboard() { return Repo.dashboard(); },
+
+        /** الأكثر مبيعاً — متاح للكاشير كاختصار سريع. */
+        async popular(limit) {
+            const rows = await Repo.productSales();
+            return rows.slice(0, limit || 8);
+        },
+
         async openForTable(tableId) {
             guardLogin();
             const id = validate.tableId(tableId);

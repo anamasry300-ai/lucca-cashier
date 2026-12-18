@@ -31,6 +31,14 @@
     };
     const money = (n) => (Number(n) || 0).toFixed(0) + ' ' + CURRENCY;
 
+    /** الوقت اللي فات من فتح الطاولة — زي فوديكس. */
+    function elapsed(iso) {
+        if (!iso) return '—';
+        const mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+        if (mins < 60) return mins + ' د';
+        return Math.floor(mins / 60) + ' س ' + (mins % 60) + ' د';
+    }
+
     function toast(msg, kind) {
         const t = $('#toast');
         t.textContent = msg;
@@ -42,6 +50,13 @@
 
     function showScreen(id) {
         document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
+        if (id !== 'screen-order') {
+            document.body.classList.remove('order-open');
+            const bar = $('#cartBar');
+            if (bar) bar.classList.remove('show');
+            const pane = document.querySelector('.cart-pane');
+            if (pane) pane.classList.remove('mobile-open');
+        }
         window.scrollTo({ top: 0 });
     }
 
@@ -56,14 +71,31 @@
             card.appendChild(el('div', 'num', String(t.number)));
             card.appendChild(el('div', 'zone', t.zone));
             if (t.order) {
-                card.appendChild(el('div', 'state', 'مشغولة'));
+                const st = el('div', 'state');
+                st.appendChild(el('span', 'dot'));
+                st.appendChild(document.createTextNode('مشغولة'));
+                card.appendChild(st);
                 card.appendChild(el('div', 'amount', money(t.order.total)));
+                const tm = el('div', 'timer', 'من ' + elapsed(t.order.openedAt));
+                tm.dataset.open = t.order.openedAt;
+                card.appendChild(tm);
             } else {
-                card.appendChild(el('div', 'state', 'متاحة'));
+                const st = el('div', 'state');
+                st.appendChild(el('span', 'dot'));
+                st.appendChild(document.createTextNode('متاحة'));
+                card.appendChild(st);
             }
             card.onclick = () => openTable(t);
             grid.appendChild(card);
         });
+
+        // مؤشرات سريعة فوق الشبكة
+        try {
+            const d = await S.order.dashboard();
+            if ($('#kpiBusy')) $('#kpiBusy').textContent = String(d.busy);
+            if ($('#kpiOpenTotal')) $('#kpiOpenTotal').textContent = money(d.openTotal);
+            if ($('#kpiToday')) $('#kpiToday').textContent = String(d.todayInvoices);
+        } catch (e) { /* مش مؤثر */ }
 
         const open = await S.order.recent(50);
         const floating = open.filter((o) => o.status === 'open' && o.tableId == null);
@@ -106,7 +138,11 @@
         $('#cartTable').textContent = order.orderNumber;
         $('#discountInput').value = order.discount || 0;
         renderProducts();
+        renderPopular();
         renderCart();
+        document.body.classList.add('order-open');
+        const bar = $('#cartBar');
+        if (bar) bar.classList.add('show');
         showScreen('screen-order');
     }
 
@@ -137,6 +173,7 @@
         list.forEach((p) => {
             const b = el('button', 'product');
             b.type = 'button';
+            b.dataset.pid = p.id;
             b.appendChild(el('div', 'pname', p.name));
             if (p.badge) b.appendChild(el('div', 'pbadge', p.badge === 'popular' ? 'مطلوب' : p.badge === 'new' ? 'جديد' : 'مميز'));
             b.appendChild(el('div', 'pprice', money(p.price)));
@@ -145,20 +182,68 @@
         });
     }
 
+    async function renderPopular() {
+        const row = $('#popularRow');
+        if (!row) return;
+        row.innerHTML = '';
+        let top = [];
+        try { top = await S.order.popular(8); } catch (e) { top = []; }
+        if (!top.length) { row.style.display = 'none'; return; }
+        row.style.display = 'flex';
+        const label = el('span', 'muted', 'الأكثر مبيعاً:');
+        label.style.cssText = 'align-self:center;white-space:nowrap;font-weight:700;padding-left:4px;';
+        row.appendChild(label);
+        top.forEach((t) => {
+            const product = state.products.find((p) => p.id === t.productId);
+            if (!product || product.active === false) return;
+            const chip = el('button', 'chip');
+            chip.type = 'button';
+            chip.appendChild(document.createTextNode(product.name));
+            chip.appendChild(el('span', 'cprice', money(product.price)));
+            chip.onclick = () => addToCart(product);
+            row.appendChild(chip);
+        });
+    }
+
     async function addToCart(product) {
         if (!state.order) return;
         try {
             if (product.origins && product.origins.length) {
-                const origin = await pickOrigin(product);
-                if (!origin) return;
-                state.order = await S.order.addProduct(state.order.id, product, origin);
-            } else {
-                state.order = await S.order.addProduct(state.order.id, product, null);
+                // اختيار الحشوة/المصدر جوه الكارت نفسه — من غير نافذة زيادة
+                showInlineOrigins(product);
+                return;
             }
+            state.order = await S.order.addProduct(state.order.id, product, null);
             renderCart();
         } catch (e) {
             toast(e.message || 'تعذر إضافة الصنف', 'error');
         }
+    }
+
+    /** بتفتح شرايط الاختيار جوه كارت الصنف نفسه (ضغطة واحدة زيادة، بدون مودال). */
+    function showInlineOrigins(product) {
+        const card = [...document.querySelectorAll('.product')].find((c) => c.dataset.pid === product.id);
+        if (!card) return;
+        const existing = card.querySelector('.origin-inline');
+        if (existing) { existing.remove(); return; }
+        document.querySelectorAll('.origin-inline').forEach((n) => n.remove());
+        const box = el('div', 'origin-inline');
+        (product.origins || []).forEach((o) => {
+            const name = typeof o === 'string' ? o : o.name;
+            const price = (typeof o === 'object' && o.price != null) ? o.price : product.price;
+            const b = el('button', null, name + ' · ' + money(price));
+            b.type = 'button';
+            b.onclick = async (ev) => {
+                ev.stopPropagation();
+                try {
+                    state.order = await S.order.addProduct(state.order.id, product, { name: name, price: price });
+                    box.remove();
+                    renderCart();
+                } catch (e) { toast(e.message, 'error'); }
+            };
+            box.appendChild(b);
+        });
+        card.appendChild(box);
     }
 
     function pickOrigin(product) {
@@ -196,6 +281,10 @@
         $('#cartCount').textContent = items.reduce((s, i) => s + i.qty, 0) + ' صنف';
         $('#cartSubtotal').textContent = money(order.subtotal);
         $('#cartTotal').textContent = money(order.total);
+        const barCount = $('#cartBarCount');
+        const barTotal = $('#cartBarTotal');
+        if (barCount) barCount.textContent = items.reduce((s2, i) => s2 + i.qty, 0) + ' صنف';
+        if (barTotal) barTotal.textContent = money(order.total);
 
         if (!items.length) {
             wrap.appendChild(el('div', 'cart-empty', 'لسه مفيش أصناف — دوس على صنف من المنيو.'));
@@ -785,6 +874,13 @@
         } catch (e) { toast(e.message || 'تعذر الإضافة', 'error'); }
     }
 
+    // تحديث مؤقتات الطاولات كل ٣٠ ثانية بدون إعادة رسم كاملة
+    setInterval(() => {
+        document.querySelectorAll('.timer[data-open]').forEach((n) => {
+            n.textContent = 'من ' + elapsed(n.dataset.open);
+        });
+    }, 30000);
+
     // ================== التشغيل ==================
     async function boot() {
         try {
@@ -833,6 +929,13 @@
 
         $('#searchBox').oninput = (e) => { state.search = e.target.value; renderProducts(); };
         $('#btnPay').onclick = openPay;
+        const payBar = $('#btnPayBar');
+        if (payBar) payBar.onclick = openPay;
+        const cartSheet = $('#btnCartSheet');
+        if (cartSheet) cartSheet.onclick = () => {
+            const pane = document.querySelector('.cart-pane');
+            if (pane) pane.classList.toggle('mobile-open');
+        };
         $('#payCancel').onclick = () => { $('#payModal').hidden = true; };
         document.querySelectorAll('.pay-method').forEach((b) => {
             b.onclick = () => chooseMethod(b.dataset.method);
@@ -843,7 +946,11 @@
         $('#btnConnectPrinter').onclick = connectPrinter;
         $('#btnTestPrint').onclick = testPrint;
         $('#btnPrintReceipt').onclick = printReceipt;
-        $('#btnCloseReceipt').onclick = () => { $('#receiptModal').hidden = true; };
+        $('#btnCloseReceipt').onclick = async () => {
+            $('#receiptModal').hidden = true;
+            await renderTables();
+            showScreen('screen-tables');
+        };
 
         $('#discountInput').onchange = async (e) => {
             if (!state.order) return;
