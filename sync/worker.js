@@ -223,8 +223,9 @@ export default {
 
       return j({ error: 'not_found' }, 404, origin);
     } catch (e) {
+      // التفاصيل بتتسجل عندنا بس — مفيش أي stack أو رسالة داخلية بترجع للعميل
       console.error('sync_error', String(e && e.stack || e));
-      return j({ error: 'server_error', detail: String(e && e.message || e) }, 500, origin);
+      return j({ error: 'server_error', code: 'server_error' }, 500, origin);
     }
   }
 };
