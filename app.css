@@ -376,3 +376,6 @@ main{padding:20px;max-width:1400px;margin:0 auto}
 .pay-paidline{margin-top:10px;font-size:.9rem;color:var(--ink-2);background:var(--primary-soft);border-radius:10px;padding:8px 12px;font-weight:700;}
 .partial-badge{margin-top:6px;font-size:.72rem;font-weight:800;color:var(--primary);background:var(--primary-soft);border-radius:8px;padding:3px 8px;display:inline-block;}
 .cart-totals .paid-line{color:var(--primary);font-weight:800;font-size:.9rem;padding-top:8px;border-top:1px dashed var(--line);margin-top:8px;}
+
+/* مودال الاسترداد فوق مودال الفاتورة */
+#refundModal{z-index:70}
