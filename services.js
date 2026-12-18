@@ -227,8 +227,12 @@
             const order = await Repo.getOrder(orderId);
             if (!order) fail('الطلب غير موجود');
             if (order.status === 'settled') fail('الطلب مدفوع — الإلغاء ممنوع، لازم استرداد');
+            // لو فيه مبلغ مدفوع جزئياً، بيترجع تلقائياً جوه voidOrder
             return Repo.voidOrder(orderId, reason || '');
         },
+
+        async duplicates(day) { return Repo.duplicatePaymentOrders(day); },
+        async merge(keepId, dropId) { guardManager(); return Repo.mergeOrders(keepId, dropId); },
 
         async markPrinted(orderId) { return Repo.markPrinted(orderId); }
     };
@@ -494,6 +498,12 @@
             const sum = (r.payments || []).reduce((s, p) => s + (p.amount || 0), 0);
             if (Math.abs(sum - r.total) > 0.001) {
                 r.warning = 'تحذير: مجموع المدفوعات لا يطابق الإجمالي — راجع السجل';
+            }
+            // فحص حقيقي: أي فاتورة عليها دفعات أكتر من اللازم
+            const dups = await Repo.duplicatePaymentOrders(r.day);
+            r.duplicatePayments = dups;
+            if (dups.length) {
+                r.warning = 'تحذير أحمر: ' + dups.length + ' فاتورة عليها دفعات زيادة (يمكن دفعة اتسجلت مرتين) — راجعها';
             }
             return r;
         },

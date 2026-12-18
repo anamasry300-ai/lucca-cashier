@@ -82,6 +82,10 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { headers: cors(origin) });
     const url = new URL(request.url);
     const ip = request.headers.get('CF-Connecting-IP') || 'x';
+    // الطلبات لازم تكون من تطبيقنا بس
+    if (request.method !== 'OPTIONS' && origin && CORS_OK.indexOf(origin) === -1) {
+      return j({ error: 'origin_not_allowed' }, 403, origin);
+    }
 
     try {
       if (url.pathname === '/health') {
@@ -156,11 +160,19 @@ export default {
         const conflicts = [];
         for (const c of changes) {
           if (!c || !c.entity || !c.entityId) continue;
-          if (c.entity === 'orders' && c.payload && c.payload.tableId) {
+          if (c.entity === 'orders' && c.payload && c.payload.tableId && c.payload.status === 'open') {
             const other = await env.DB.prepare("SELECT payload FROM changes WHERE restaurant_id = ? AND entity = 'orders' AND entity_id != ? AND json_extract(payload, '$.tableId') = ? AND json_extract(payload, '$.status') = 'open' ORDER BY seq DESC LIMIT 1").bind(auth.device.restaurant_id, c.entityId, c.payload.tableId).first();
-            if (other) conflicts.push({ type: 'table_claimed', tableId: c.payload.tableId, orderId: c.entityId, otherOrderId: JSON.parse(other.payload).id });
+            if (other) {
+              const keep = JSON.parse(other.payload);
+              conflicts.push({ type: 'table_claimed', tableId: c.payload.tableId, orderId: c.entityId, keepOrderId: keep.id });
+              // مفيش أوردر تاني مفتوح على نفس الطاولة — بيترفض ويترجع للدمج
+              continue;
+            }
           }
-          stmts.push(env.DB.prepare('INSERT INTO changes (restaurant_id, entity, entity_id, payload, device_id, updated_at, op) VALUES (?,?,?,?,?,?,?)').bind(auth.device.restaurant_id, c.entity, c.entityId, JSON.stringify(c.payload || {}), auth.device.id, c.updatedAt || nowIso(), c.op || 'put'));
+          const sql = c.entity === 'payments'
+            ? 'INSERT OR IGNORE INTO changes (restaurant_id, entity, entity_id, payload, device_id, updated_at, op) VALUES (?,?,?,?,?,?,?)'
+            : 'INSERT INTO changes (restaurant_id, entity, entity_id, payload, device_id, updated_at, op) VALUES (?,?,?,?,?,?,?)';
+          stmts.push(env.DB.prepare(sql).bind(auth.device.restaurant_id, c.entity, c.entityId, JSON.stringify(c.payload || {}), auth.device.id, c.updatedAt || nowIso(), c.op || 'put'));
         }
         if (stmts.length) await env.DB.batch(stmts);
         const max = await env.DB.prepare('SELECT MAX(seq) AS s FROM changes WHERE restaurant_id = ?').bind(auth.device.restaurant_id).first();

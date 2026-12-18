@@ -121,16 +121,35 @@
         if (!c) return { pulled: 0 };
         const res = await call('/pull?since=' + (c.lastSeq || 0));
         let applied = 0;
+        const conflicts = [];
         for (const ch of res.changes || []) {
             if (ch.device_id === c.deviceId) continue; // اللي جاي مننا إحنا موجود أصلاً
             let payload = null;
             try { payload = JSON.parse(ch.payload); } catch (e) { continue; }
+
+            // دفعة مطابقة موجودة أصلاً (جهازين سجلوا نفس الدفع أوفلاين) → منعدّهاش تاني
+            if (ch.entity === 'payments' && await Repo.hasEquivalentPayment(payload)) continue;
+
+            // أوردر مفتوح على نفس الطاولة من جهاز تاني → دمج البنود في الأقدم
+            if (ch.entity === 'orders' && payload && payload.tableId && payload.status === 'open') {
+                const local = await Repo.getOpenOrderForTable(payload.tableId);
+                if (local && local.id !== payload.id) {
+                    const keep = String(local.openedAt || '') <= String(payload.openedAt || '') ? local : payload;
+                    const drop = keep.id === local.id ? payload : local;
+                    if (keep.id === payload.id) await Repo.applyRemote('orders', payload);
+                    await Repo.mergeOrders(keep.id, drop.id);
+                    conflicts.push({ type: 'table_merged', tableId: payload.tableId, kept: keep.id, merged: drop.id });
+                    applied += 1;
+                    continue;
+                }
+            }
+
             const r = await Repo.applyRemote(ch.entity, payload);
             if (r && r.applied) applied += 1;
         }
         c.lastSeq = res.seq || c.lastSeq;
         await saveCfg(c);
-        return { pulled: applied };
+        return { pulled: applied, conflicts: conflicts };
     }
 
     async function migrateOnce() {
@@ -156,8 +175,9 @@
             await saveCfg(c2);
             lastError = null;
             updatePill('synced', c2.lastSyncAt);
-            if (p.conflicts && p.conflicts.length && typeof global.LuccaApp !== 'undefined') {
-                global.LuccaApp.onSyncConflict && global.LuccaApp.onSyncConflict(p.conflicts);
+            const allConflicts = (p.conflicts || []).concat(q.conflicts || []);
+            if (allConflicts.length && typeof global.LuccaApp !== 'undefined') {
+                global.LuccaApp.onSyncConflict && global.LuccaApp.onSyncConflict(allConflicts);
             }
             return { pushed: p.pushed, pulled: q.pulled };
         } catch (e) {

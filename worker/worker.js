@@ -3,6 +3,7 @@
  * بياخد تسجيل صوتي أو صورة فاتورة ويرجّع نص/JSON. مفيش تخزين لأي حاجة هنا.
  */
 const ALLOWED = ['https://lucca-cashier.pages.dev', 'https://anamasry300-ai.github.io'];
+const DAILY_CAP = 500;   // أقصى عدد تفريغات صوت في اليوم (حماية من فاتورة مفاجئة)
 
 function cors(origin) {
   const ok = ALLOWED.indexOf(origin) !== -1;
@@ -37,6 +38,7 @@ export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin') || '';
     if (request.method === 'OPTIONS') return new Response(null, { headers: cors(origin) });
+    if (origin && ALLOWED.indexOf(origin) === -1) return json({ error: 'origin_not_allowed' }, 403, origin);
     const url = new URL(request.url);
 
     if (url.pathname === '/health') return json({ ok: true }, 200, origin);
@@ -45,6 +47,12 @@ export default {
       const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
       const allowed = await rateLimit(ip, 12).catch(() => true);
       if (!allowed) return json({ error: 'محاولات كتير — استنى دقيقة', code: 'rate_limited' }, 429, origin);
+      // سقف استهلاك يومي (تقريبي، لكل حساب Cloudflare)
+      const dayKey = 'https://cap.local/' + new Date().toISOString().slice(0, 10);
+      const capHit = await caches.default.match(dayKey);
+      const used = capHit ? Number(await capHit.text()) : 0;
+      if (used >= DAILY_CAP) return json({ error: 'وصلنا لحد الاستخدام اليومي — جرّب بكره أو اكتب', code: 'daily_cap' }, 429, origin);
+      await caches.default.put(dayKey, new Response(String(used + 1), { headers: { 'cache-control': 'max-age=172800' } }));
       const len = Number(request.headers.get('content-length') || 0);
       if (len > 8 * 1024 * 1024) return json({ error: 'الملف كبير — أقصى حد ٨ ميجا' }, 413, origin);
       try {

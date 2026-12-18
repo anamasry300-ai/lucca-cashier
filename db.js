@@ -262,7 +262,7 @@
                 id: id,
                 deviceId: deviceId,
                 seq: seq,
-                orderNumber: 'L' + dayKey(now).replace(/-/g, '').slice(2) + '-' + String(seq).padStart(4, '0'),
+                orderNumber: 'L' + dayKey(now).replace(/-/g, '').slice(2) + '-' + String(seq).padStart(4, '0') + '-' + String(deviceId).slice(-2).toUpperCase(),
                 tableId: tableId != null ? tableId : null,
                 type: type || (tableId != null ? 'dine-in' : 'takeaway'),
                 status: 'open',
@@ -691,6 +691,11 @@
     }
 
     async function voidOrder(orderId, reason) {
+        const paidNow = await getOrder(orderId).then((o) => Number(o && o.paidTotal) || 0);
+        if (paidNow > 0) {
+            // مدفوع جزئياً: بنرجّع الفلوس الأول وبعدين نلغي
+            await refundOrder(orderId, paidNow, null, (reason || 'إلغاء') + ' — استرداد تلقائي');
+        }
         return run(['orders', 'outbox', 'audit'], 'readwrite', async (s) => {
             const order = await reqToPromise(s.orders.get(orderId));
             if (!order) throw new Error('الطلب غير موجود');
@@ -896,6 +901,81 @@
         };
     }
 
+
+
+    // ---------- منع احتساب الدفعة مرتين (جهازين أوفلاين) ----------
+    async function hasEquivalentPayment(p) {
+        if (!p || !p.orderId) return false;
+        const db = await openDb();
+        const tx = db.transaction('payments', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('payments').index('orderId').getAll(p.orderId));
+        return rows.some((r) => r.id !== p.id && r.type !== 'refund' && p.type !== 'refund'
+            && Math.abs((Number(r.amount) || 0) - (Number(p.amount) || 0)) < 0.005
+            && r.method === p.method
+            && String(r.day || '') === String(p.day || ''));
+    }
+
+    /** أي فاتورة عليها دفعات أكتر من اللازم (مجموعها أكبر من إجماليها). */
+    async function duplicatePaymentOrders(day) {
+        const db = await openDb();
+        const tx = db.transaction(['payments', 'orders'], 'readonly');
+        const payments = await reqToPromise(tx.objectStore('payments').getAll());
+        const orders = await reqToPromise(tx.objectStore('orders').getAll());
+        const byId = {};
+        orders.forEach((o) => { byId[o.id] = o; });
+        const groups = {};
+        payments.forEach((p) => {
+            if (!p.orderId) return;
+            if (day && String(p.day) !== String(day)) return;
+            groups[p.orderId] = groups[p.orderId] || [];
+            groups[p.orderId].push(p);
+        });
+        const out = [];
+        Object.keys(groups).forEach((orderId) => {
+            const rows = groups[orderId];
+            const sum = rows.reduce((a, p) => a + (Number(p.amount) || 0), 0);
+            const o = byId[orderId];
+            const total = o ? Number(o.total) || 0 : 0;
+            if (sum > total + 0.01) {
+                out.push({
+                    orderId: orderId,
+                    orderNumber: o ? o.orderNumber : orderId,
+                    total: total,
+                    paidSum: Math.round(sum * 100) / 100,
+                    excess: Math.round((sum - total) * 100) / 100,
+                    payments: rows.length,
+                    deviceCount: new Set(rows.map((r) => r.deviceId)).size
+                });
+            }
+        });
+        return out;
+    }
+
+    /** دمج أوردر مكرر على نفس الطاولة: البنود تتنقل للأقدم والأحدث يتعلّم مدموج. */
+    async function mergeOrders(keepId, dropId) {
+        return run(['orders', 'order_items', 'outbox', 'audit'], 'readwrite', async (s) => {
+            if (keepId === dropId) return null;
+            const keep = await reqToPromise(s.orders.get(keepId));
+            const drop = await reqToPromise(s.orders.get(dropId));
+            if (!keep || !drop) return null;
+            const now = new Date().toISOString();
+            const items = await reqToPromise(s.order_items.index('orderId').getAll(dropId));
+            items.forEach((it) => {
+                it.orderId = keepId;
+                it.mergedFrom = dropId;
+                s.order_items.put(it);
+                s.outbox.put({ id: uid('ob'), entity: 'order_items', entityId: it.id, op: 'upsert', payload: it, at: now, synced: 0 });
+            });
+            drop.status = 'merged';
+            drop.mergedInto = keepId;
+            drop.mergedAt = now;
+            s.orders.put(drop);
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: dropId, op: 'upsert', payload: drop, at: now, synced: 0 });
+            s.audit.put({ id: uid('au'), at: now, action: 'order.merge', orderId: keepId, detail: 'من ' + dropId, by: actor() });
+            await recalcOrder(s, keepId);
+            return { keepId: keepId, dropId: dropId, moved: items.length };
+        });
+    }
 
     // ---------- دعم المزامنة ----------
     async function pendingOutbox(limit) {
@@ -1224,6 +1304,9 @@
         addPayment,
         refundOrder,
         paymentsForOrder,
+        hasEquivalentPayment,
+        duplicatePaymentOrders,
+        mergeOrders,
         pendingOutbox,
         markSynced,
         applyRemote,

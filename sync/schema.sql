@@ -5,3 +5,5 @@ CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, restaurant_id TEXT NOT 
 CREATE TABLE IF NOT EXISTS changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, restaurant_id TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT NOT NULL, payload TEXT, device_id TEXT, updated_at TEXT, op TEXT DEFAULT 'put');
 CREATE INDEX IF NOT EXISTS changes_rest ON changes(restaurant_id, seq);
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS changes_pay_uniq ON changes(restaurant_id, entity_id) WHERE entity = 'payments';
+CREATE UNIQUE INDEX IF NOT EXISTS changes_order_uniq ON changes(restaurant_id, entity_id) WHERE entity = 'orders';

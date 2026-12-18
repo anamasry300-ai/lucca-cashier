@@ -377,6 +377,7 @@
         $('#payRemaining').textContent = rest > 0
             ? ('دفعة جزئية — المتبقي على الطاولة: ' + money(rest))
             : ('الطلب هيتقفل — الإجمالي: ' + money(state.order.total));
+        $('#payRemaining').className = 'pay-note';
         const btn = $('#payConfirm');
         if (state.pay.method) {
             btn.textContent = rest > 0 ? 'تسجيل دفعة جزئية' : 'تأكيد الدفع';
@@ -445,7 +446,8 @@
             await initPrinter();
 
             await renderTables();
-            toast('تم تسجيل الدفع ✓', 'ok');
+            const ch = Number(result.change || result.payment && result.payment.change || 0);
+            toast(ch > 0 ? ('تم تسجيل الدفع ✓ — الباقي للعميل: ' + money(ch)) : 'تم تسجيل الدفع ✓', 'ok');
             // تنبيه لو مكوّن خلص أو قرب يخلص بعد خصم مكوّنات الأصناف
             try {
                 const low = await S.inventory.lowStock();
@@ -1291,16 +1293,30 @@
             state.installPrompt = null;
             $('#btnInstall').hidden = true;
         };
-        $('#appVersion').textContent = 'الإصدار 1.0.0 — محلي أولاً';
+        const verEl = document.querySelector('script[src*="app.js"]');
+        const verMatch = verEl && verEl.src.match(/v=([\d.]+)/);
+        $('#appVersion').textContent = 'الإصدار ' + (verMatch ? verMatch[1] : '—') + ' — محلي أولاً';
         setInterval(refreshPills, 20000);
     });
 
     window.LuccaApp = {
         onSyncConflict: (conflicts) => {
+            if (!conflicts || !conflicts.length) return;
             const c = conflicts[0];
-            if (!c) return;
-            if (state.user && state.user.role === 'manager') {
-                toast('تحذير: طاولة ' + c.tableId + ' اتفتحت من جهازين — راجعها', 'error');
+            const me = (window.LuccaAuth && window.LuccaAuth.currentUser && window.LuccaAuth.currentUser()) || state.user || null;
+            const role = me && (me.role || (me.user && me.user.role));
+            const msg = c.type === 'table_merged'
+                ? 'طاولة ' + c.tableId + ': اتفتحت من جهازين — البنود اتدمجت في أوردر واحد'
+                : 'طاولة ' + c.tableId + ': اتفتحت من جهازين — راجعها';
+            if (role === 'manager') {
+                toast(msg, 'error');
+                // تنبيه ثابت في شاشة الطاولات لحد ما المدير يراجع
+                const bar = document.getElementById('conflictBar');
+                if (bar) {
+                    bar.hidden = false;
+                    bar.textContent = '⚠️ ' + msg + ' — اضغط للمراجعة';
+                    bar.onclick = () => { renderTables(); bar.hidden = true; };
+                }
             }
         }, state, renderTables, renderReport, openPay, confirmPay, printReceipt };
 
