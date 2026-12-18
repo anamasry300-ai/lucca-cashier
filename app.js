@@ -75,7 +75,11 @@
                 st.appendChild(el('span', 'dot'));
                 st.appendChild(document.createTextNode('مشغولة'));
                 card.appendChild(st);
-                card.appendChild(el('div', 'amount', money(t.order.total)));
+                const remaining = Math.max(0, Math.round(((t.order.total || 0) - (t.order.paidTotal || 0)) * 100) / 100);
+                card.appendChild(el('div', 'amount', money(remaining)));
+                if (t.order.paidTotal > 0) {
+                    card.appendChild(el('div', 'partial-badge', 'مدفوع ' + money(t.order.paidTotal) + ' · ' + (t.order.paymentCount || 1) + ' دفعة'));
+                }
                 const tm = el('div', 'timer', 'من ' + elapsed(t.order.openedAt));
                 tm.dataset.open = t.order.openedAt;
                 card.appendChild(tm);
@@ -287,7 +291,16 @@
         const barCount = $('#cartBarCount');
         const barTotal = $('#cartBarTotal');
         if (barCount) barCount.textContent = items.reduce((s2, i) => s2 + i.qty, 0) + ' صنف';
-        if (barTotal) barTotal.textContent = money(order.total);
+        if (barTotal) barTotal.textContent = money(Math.max(0, (order.total || 0) - (order.paidTotal || 0)));
+        const paidBox = $('#cartPaidLine');
+        if (paidBox) {
+            if (order.paidTotal > 0) {
+                paidBox.hidden = false;
+                paidBox.textContent = 'مدفوع ' + money(order.paidTotal) + ' من ' + money(order.total) + ' · متبقي ' + money(Math.max(0, order.total - order.paidTotal));
+            } else {
+                paidBox.hidden = true;
+            }
+        }
 
         if (!items.length) {
             wrap.appendChild(el('div', 'cart-empty', 'لسه مفيش أصناف — دوس على صنف من المنيو.'));
@@ -322,19 +335,54 @@
     }
 
     // ================== الدفع ==================
+    function payRemaining() {
+        const o = state.order;
+        if (!o) return 0;
+        return Math.max(0, Math.round(((o.total || 0) - (o.paidTotal || 0)) * 100) / 100);
+    }
+
     function openPay() {
         const order = state.order;
         if (!order) return;
         if (!(order.items || []).length) { toast('ضيف أصناف الأول', 'error'); return; }
-        state.pay = { method: null, received: null, orderId: order.id };
+        const remaining = payRemaining();
+        state.pay = { method: null, received: null, orderId: order.id, amount: remaining };
         $('#payTotal').textContent = money(order.total);
+        const paidLine = $('#payPaidLine');
+        if (order.paidTotal > 0) {
+            paidLine.hidden = false;
+            paidLine.textContent = 'مدفوع قبل كده: ' + money(order.paidTotal) + ' · المتبقي: ' + money(remaining);
+        } else {
+            paidLine.hidden = true;
+        }
+        $('#payAmount').value = String(remaining);
+        $('#payRemaining').textContent = 'المتبقي بعد الدفعة: ' + money(remaining);
         $('#cashRow').hidden = true;
         $('#cashReceived').value = '';
         $('#changeDue').textContent = 'الباقي: 0 ' + CURRENCY;
         $('#payConfirm').disabled = true;
+        $('#payConfirm').textContent = 'تأكيد الدفع';
         $('#payHint').textContent = 'اختار طريقة الدفع الأول.';
         document.querySelectorAll('.pay-method').forEach((b) => b.classList.remove('active'));
         $('#payModal').hidden = false;
+    }
+
+    /** يعيد حساب المتبقي وزرار التأكيد حسب المبلغ المدفوع. */
+    function updatePayAmount() {
+        const remaining = payRemaining();
+        const amount = S.num.parse($('#payAmount').value || 0);
+        const applied = Math.min(Math.max(0, amount), remaining);
+        const rest = Math.max(0, Math.round((remaining - applied) * 100) / 100);
+        state.pay.amount = amount;
+        $('#payRemaining').textContent = rest > 0
+            ? ('دفعة جزئية — المتبقي على الطاولة: ' + money(rest))
+            : ('الطلب هيتقفل — الإجمالي: ' + money(state.order.total));
+        const btn = $('#payConfirm');
+        if (state.pay.method) {
+            btn.textContent = rest > 0 ? 'تسجيل دفعة جزئية' : 'تأكيد الدفع';
+            btn.disabled = !(amount > 0);
+        }
+        if (state.pay.method === 'cash') updateChange();
     }
 
     function chooseMethod(method) {
@@ -343,19 +391,20 @@
         const cash = method === 'cash';
         $('#cashRow').hidden = !cash;
         $('#payConfirm').disabled = false;
-        $('#payHint').textContent = cash ? 'اكتب المبلغ المستلم (أو سيب صفر لو بالمظبوط).' : 'اضغط تأكيد الدفع لتسجيل الفاتورة.';
+        $('#payHint').textContent = cash ? 'اكتب المبلغ المستلم (أو سيب زي ما هو لو بالمظبوط).' : 'اضغط تأكيد الدفع لتسجيل الدفعة.';
+        updatePayAmount();
         if (cash) {
-            const total = state.order.total;
-            $('#cashReceived').value = String(total);
+            const amount = S.num.parse($('#payAmount').value || 0);
+            $('#cashReceived').value = String(amount);
             updateChange();
             $('#cashReceived').focus();
         }
     }
 
     function updateChange() {
-        const total = state.order ? state.order.total : 0;
+        const amount = state.pay && state.pay.amount != null ? state.pay.amount : payRemaining();
         const rec = S.num.parse($('#cashReceived').value || 0);
-        const change = Math.max(0, rec - total);
+        const change = Math.max(0, rec - amount);
         $('#changeDue').textContent = 'الباقي: ' + money(change);
         state.pay.received = rec;
     }
@@ -367,8 +416,18 @@
         btn.disabled = true;
         btn.textContent = 'جاري التسجيل…';
         try {
-            const received = method === 'cash' ? S.num.parse($('#cashReceived').value || state.order.total) : null;
-            const result = await S.order.settle(orderId, method, received);
+            const amount = S.num.parse($('#payAmount').value || 0);
+            const received = method === 'cash' ? S.num.parse($('#cashReceived').value || amount) : null;
+            const result = await S.order.pay(orderId, method, amount, received);
+            if (!result.settled) {
+                // دفعة جزئية: الطلب بيفضل مفتوح بالباقي
+                $('#payModal').hidden = true;
+                state.order = await DB.getOrder(orderId);
+                renderCart();
+                await renderTables();
+                toast('تم تسجيل دفعة ' + money(result.payment.amount) + ' — المتبقي ' + money(result.remaining), 'ok');
+                return;
+            }
             // الفلوس مسجلة دلوقتي فعلاً (المعاملة خلصت) — بعد كده بس نعرض الفاتورة.
             $('#payModal').hidden = true;
             state.lastReceipt = result;
@@ -420,6 +479,11 @@
             '<div>المجموع: ' + money(o.subtotal) + '</div>' +
             (o.discount ? '<div>خصم: ' + money(o.discount) + '</div>' : '') +
             '<div>الإجمالي: ' + money(o.total) + '</div>' +
+            (result.settled === false
+                ? ('<div>مدفوع دلوقتي: ' + money(result.payment ? result.payment.amount : 0) + '</div>' +
+                   '<div>إجمالي المدفوع: ' + money(result.paidTotal || 0) + '</div>' +
+                   '<div class="strong">المتبقي: ' + money(result.remaining || 0) + '</div>')
+                : '') +
             '<div>الدفع: ' + methodLabel + '</div>' +
             (o.change ? '<div>الباقي: ' + money(o.change) + '</div>' : '') +
             '</div>' +
@@ -968,6 +1032,7 @@
             b.onclick = () => chooseMethod(b.dataset.method);
         });
         $('#cashReceived').oninput = updateChange;
+        $('#payAmount').oninput = updatePayAmount;
         $('#payConfirm').onclick = confirmPay;
         $('#btnThermalPrint').onclick = () => thermalPrint(state.lastReceipt);
         $('#btnConnectPrinter').onclick = connectPrinter;

@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.8.1">
+<link rel="stylesheet" href="app.css?v=1.9.0">
 </head>
 <body>
 
@@ -87,6 +87,7 @@
                     <input type="number" id="discountInput" class="discount" min="0" step="1" value="0" inputmode="decimal">
                 </div>
                 <div class="row total"><span>الإجمالي</span><span id="cartTotal">0 ج.م</span></div>
+                <div class="row paid-line" id="cartPaidLine" hidden></div>
             </div>
             <button class="btn pay" id="btnPay" type="button">💰 دفع</button>
         </aside>
@@ -255,6 +256,11 @@
     <div class="modal-card">
         <h2>الدفع</h2>
         <div class="pay-total" id="payTotal">0 ج.م</div>
+        <div class="pay-paidline" id="payPaidLine" hidden></div>
+        <label class="pay-amount-row">المبلغ المدفوع
+            <input type="number" id="payAmount" inputmode="decimal" min="0" step="1" placeholder="0">
+        </label>
+        <div class="pay-remaining" id="payRemaining"></div>
         <div class="pay-methods">
             <button class="btn pay-method" data-method="cash" type="button">💵 كاش</button>
             <button class="btn pay-method" data-method="card" type="button">💳 فيزا</button>
@@ -357,13 +363,13 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="menu.js?v=1.8.1"></script>
-<script src="db.js?v=1.8.1"></script>
-<script src="auth.js?v=1.8.1"></script>
-<script src="services.js?v=1.8.1"></script>
-<script src="printer.js?v=1.8.1"></script>
-<script src="stock.js?v=1.8.1"></script>
-<script src="batman.js?v=1.8.1"></script>
-<script src="app.js?v=1.8.1"></script>
+<script src="menu.js?v=1.9.0"></script>
+<script src="db.js?v=1.9.0"></script>
+<script src="auth.js?v=1.9.0"></script>
+<script src="services.js?v=1.9.0"></script>
+<script src="printer.js?v=1.9.0"></script>
+<script src="stock.js?v=1.9.0"></script>
+<script src="batman.js?v=1.9.0"></script>
+<script src="app.js?v=1.9.0"></script>
 </body>
 </html>

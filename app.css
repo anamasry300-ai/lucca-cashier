@@ -367,3 +367,12 @@ main{padding:20px;max-width:1400px;margin:0 auto}
 .batman-input input{flex:1;min-height:var(--tap);border:1px solid var(--line);border-radius:14px;padding:0 16px;font-size:1rem;font-family:inherit;}
 .batman-input input:focus{outline:2px solid var(--primary);border-color:var(--primary);}
 @media (max-width:640px){.batman-card{padding:14px;} .batman-log{max-height:46vh;} .bm-msg{max-width:100%;}}
+
+/* ================= الدفع الجزئي ================= */
+.pay-amount-row{display:block;margin-top:14px;font-weight:700;color:var(--ink-2);}
+.pay-amount-row input{margin-top:8px;width:100%;min-height:var(--tap);border:1px solid var(--line);border-radius:14px;padding:0 14px;font-size:1.1rem;font-weight:800;font-family:inherit;color:var(--ink);}
+.pay-amount-row input:focus{outline:2px solid var(--primary);border-color:var(--primary);}
+.pay-remaining{margin-top:8px;font-weight:800;color:var(--primary);font-size:.95rem;}
+.pay-paidline{margin-top:10px;font-size:.9rem;color:var(--ink-2);background:var(--primary-soft);border-radius:10px;padding:8px 12px;font-weight:700;}
+.partial-badge{margin-top:6px;font-size:.72rem;font-weight:800;color:var(--primary);background:var(--primary-soft);border-radius:8px;padding:3px 8px;display:inline-block;}
+.cart-totals .paid-line{color:var(--primary);font-weight:800;font-size:.9rem;padding-top:8px;border-top:1px dashed var(--line);margin-top:8px;}

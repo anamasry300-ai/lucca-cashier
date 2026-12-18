@@ -355,6 +355,188 @@
      * معاملة واحدة: قفل الأوردر + صف الدفع + سطر المزامنة + سجل.
      * لو رجعت بنجاح، الفلوس مسجلة. لو رمت خطأ، مفيش أي حاجة اتكتبت.
      */
+    /**
+     * تسجيل دفعة على الطلب (كاملة أو جزئية).
+     * - المبلغ المسجل = الأقل بين المدفوع والمتبقي، وأي زيادة بترجع باقي للعميل.
+     * - الطلب بيفضل مفتوح لو المتبقي أكبر من صفر، وبيقفل تلقائي لما يتسدد بالكامل.
+     * - خصم المخزون بيحصل مرة واحدة بس وقت قفل الطلب.
+     */
+    async function addPayment(orderId, method, amount, received) {
+        const deviceId = await getDeviceId();
+        return run(['orders', 'order_items', 'payments', 'outbox', 'audit', 'settings', 'ingredients', 'recipes', 'stock_moves'], 'readwrite', async (s) => {
+            const order = await reqToPromise(s.orders.get(orderId));
+            if (!order) throw new Error('الطلب غير موجود');
+            if (order.status === 'settled') throw new Error('الطلب متسجل بالكامل — مينفعش يتحصل تاني');
+            if (order.status === 'void') throw new Error('الطلب ملغي');
+
+            const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
+            if (!items.length) throw new Error('مفيش أصناف في الطلب');
+
+            const total = Math.max(0, Number(order.total) || 0);
+            const paidBefore = Number(order.paidTotal) || 0;
+            const remaining = Math.max(0, Math.round((total - paidBefore) * 100) / 100);
+            if (remaining <= 0) throw new Error('الطلب مسدد بالكامل');
+
+            const tendered = Math.round((Number(amount == null ? remaining : amount) || 0) * 100) / 100;
+            if (!(tendered > 0)) throw new Error('المبلغ لازم يكون أكبر من صفر');
+
+            const applied = Math.min(tendered, remaining);
+            const change = Math.round((tendered - applied) * 100) / 100;
+            const now = new Date();
+            const settledNow = Math.round((paidBefore + applied) * 100) / 100 >= total - 0.001;
+
+            const seqRow = await reqToPromise(s.settings.get('paymentSeq'));
+            const pseq = (seqRow ? seqRow.value : 0) + 1;
+            s.settings.put({ key: 'paymentSeq', value: pseq });
+
+            const payment = {
+                id: deviceId + '-p' + String(pseq).padStart(6, '0'),
+                orderId: orderId,
+                orderNumber: order.orderNumber,
+                method: method,
+                amount: applied,
+                tendered: tendered,
+                received: received != null ? Number(received) : tendered,
+                change: change,
+                paidAt: now.toISOString(),
+                day: dayKey(now),
+                deviceId: deviceId,
+                seq: pseq,
+                partial: !settledNow,
+                receivedBy: actor()
+            };
+            s.payments.put(payment);
+
+            order.paidTotal = Math.round((paidBefore + applied) * 100) / 100;
+            order.paymentCount = (Number(order.paymentCount) || 0) + 1;
+            order.paymentMethod = method;
+            if (settledNow) {
+                order.status = 'settled';
+                order.settledAt = now.toISOString();
+                order.settledDay = dayKey(now);
+                order.settledBy = actor();
+                order.totalPaid = total;
+                order.change = change;
+            }
+            s.orders.put(order);
+
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: order, at: now.toISOString(), synced: 0 });
+            s.outbox.put({ id: uid('ob'), entity: 'payments', entityId: payment.id, op: 'upsert', payload: payment, at: now.toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: now.toISOString(), action: settledNow ? 'order.settle' : 'order.partial', orderId: orderId, detail: method + ' ' + applied + ' / متبقي ' + Math.max(0, Math.round((total - order.paidTotal) * 100) / 100), by: actor() });
+
+            // خصم المخزون مرة واحدة بس لما الطلب يقفل
+            if (settledNow) {
+                const recipes = await reqToPromise(s.recipes.getAll());
+                const byProduct = {};
+                recipes.forEach((r) => { byProduct[r.productId] = r; });
+                for (const it of items) {
+                    const rec = byProduct[it.productId];
+                    if (!rec || !(rec.lines || []).length) continue;
+                    for (const line of rec.lines) {
+                        const ing = await reqToPromise(s.ingredients.get(line.ingredientId));
+                        if (!ing) continue;
+                        const used = Number(line.qty || 0) * Number(it.qty || 0);
+                        if (!used) continue;
+                        ing.stock = Math.max(0, Number(ing.stock || 0) - used);
+                        s.ingredients.put(ing);
+                        s.stock_moves.put({ id: uid('mv'), ingredientId: ing.id, qty: -used, type: 'sale', ref: orderId, at: now.toISOString(), day: dayKey(now) });
+                        s.outbox.put({ id: uid('ob'), entity: 'ingredients', entityId: ing.id, op: 'upsert', payload: ing, at: now.toISOString(), synced: 0 });
+                    }
+                }
+            }
+
+            return {
+                order: order,
+                payment: payment,
+                items: items,
+                settled: settledNow,
+                remaining: Math.max(0, Math.round((total - order.paidTotal) * 100) / 100),
+                paidTotal: order.paidTotal
+            };
+        });
+    }
+
+    /** دفع كامل بالباقي كله (توافق للخلف). */
+    async function settleOrder(orderId, method, received) {
+        return addPayment(orderId, method, null, received);
+    }
+
+    async function recalcOrder(s, orderId) {
+        const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
+        const subtotal = items.reduce((sum, it) => sum + (it.price * it.qty), 0);
+        const order = await reqToPromise(s.orders.get(orderId));
+        if (!order) throw new Error('الطلب غير موجود');
+        order.subtotal = subtotal;
+        order.total = Math.max(0, subtotal - (order.discount || 0));
+        s.orders.put(order);
+        return order;
+    }
+
+    async function addItem(orderId, product, origin, note) {
+        return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
+            const order = await reqToPromise(s.orders.get(orderId));
+            if (!order) throw new Error('الطلب غير موجود');
+            if (order.status !== 'open') throw new Error('الطلب مقفول');
+
+            const now = new Date().toISOString();
+            const price = (origin && origin.price != null) ? origin.price : product.price;
+            const name = product.name + (origin && origin.name ? ' — ' + origin.name : '');
+            const item = {
+                id: uid('it'),
+                orderId: orderId,
+                productId: product.id,
+                name: name,
+                price: price,
+                qty: 1,
+                note: note || '',
+                addedAt: now
+            };
+            s.order_items.put(item);
+            const updated = await recalcOrder(s, orderId);
+            s.outbox.put({ id: uid('ob'), entity: 'order_items', entityId: item.id, op: 'upsert', payload: item, at: now, synced: 0 });
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: now, synced: 0 });
+            return updated;
+        });
+    }
+
+    async function changeQty(orderId, itemId, delta) {
+        return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
+            const item = await reqToPromise(s.order_items.get(itemId));
+            if (!item) throw new Error('الصنف غير موجود');
+            const qty = (item.qty || 0) + delta;
+            const now = new Date().toISOString();
+            if (qty <= 0) {
+                s.order_items.delete(itemId);
+                s.outbox.put({ id: uid('ob'), entity: 'order_items', entityId: itemId, op: 'delete', payload: { id: itemId }, at: now, synced: 0 });
+            } else {
+                item.qty = qty;
+                s.order_items.put(item);
+                s.outbox.put({ id: uid('ob'), entity: 'order_items', entityId: itemId, op: 'upsert', payload: item, at: now, synced: 0 });
+            }
+            const updated = await recalcOrder(s, orderId);
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: now, synced: 0 });
+            return updated;
+        });
+    }
+
+    async function setDiscount(orderId, amount) {
+        // لازم order_items في نطاق المعاملة لأن recalcOrder بيقرأ بنود الطلب
+        return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
+            const order = await reqToPromise(s.orders.get(orderId));
+            if (!order) throw new Error('الطلب غير موجود');
+            order.discount = Math.max(0, Number(amount) || 0);
+            s.orders.put(order);
+            const updated = await recalcOrder(s, orderId);
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: new Date().toISOString(), synced: 0 });
+            return updated;
+        });
+    }
+
+    /**
+     * التحصيل — العملية الأهم.
+     * معاملة واحدة: قفل الأوردر + صف الدفع + سطر المزامنة + سجل.
+     * لو رجعت بنجاح، الفلوس مسجلة. لو رمت خطأ، مفيش أي حاجة اتكتبت.
+     */
     async function settleOrder(orderId, method, received) {
         const deviceId = await getDeviceId();
         return run(['orders', 'order_items', 'payments', 'outbox', 'audit', 'settings', 'ingredients', 'recipes', 'stock_moves'], 'readwrite', async (s) => {
@@ -543,10 +725,11 @@
         const orders = await reqToPromise(tx.objectStore('orders').getAll());
         const payments = await reqToPromise(tx.objectStore('payments').index('day').getAll(dayKey()));
         const open = orders.filter((o) => o.status === 'open');
+        const settledToday = orders.filter((o) => o.status === 'settled' && o.settledDay === dayKey());
         return {
             busy: open.filter((o) => o.tableId != null).length,
-            openTotal: open.reduce((s, o) => s + (o.total || 0), 0),
-            todayInvoices: payments.length,
+            openTotal: open.reduce((s, o) => s + Math.max(0, (o.total || 0) - (o.paidTotal || 0)), 0),
+            todayInvoices: settledToday.length,
             todayTotal: payments.reduce((s, p) => s + (p.amount || 0), 0)
         };
     }
@@ -614,17 +797,27 @@
             byProduct[k].revenue += (it.price || 0) * (it.qty || 0);
         });
 
+        const paidOrders = new Set(payments.map((p) => p.orderId)).size;
         return {
             fromDay: fromDay,
             toDay: toDay,
+            paidOrders: paidOrders,
             total: Math.round(total * 100) / 100,
             byMethod: byMethod,
             paymentCount: payments.length,
             settledCount: settled.length,
-            avgTicket: settled.length ? Math.round((total / settled.length) * 100) / 100 : 0,
+            avgTicket: paidOrders ? Math.round((total / paidOrders) * 100) / 100 : 0,
             products: Object.values(byProduct).sort((a, b) => b.qty - a.qty),
             payments: payments
         };
+    }
+
+    /** كل دفعات طلب معيّن، الأقدم الأول. */
+    async function paymentsForOrder(orderId) {
+        const db = await openDb();
+        const tx = db.transaction('payments', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('payments').getAll());
+        return rows.filter((p) => p.orderId === orderId).sort((a, b) => String(a.paidAt).localeCompare(String(b.paidAt)));
     }
 
     // ---------- المخزون والمشتريات والكوست ----------
@@ -843,6 +1036,8 @@
         changeQty,
         setDiscount,
         settleOrder,
+        addPayment,
+        paymentsForOrder,
         voidOrder,
         markPrinted,
         dayReport,

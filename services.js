@@ -154,16 +154,52 @@
          * التحصيل: تحقق كامل قبل أي كتابة، وبعدها معاملة واحدة في المستودع.
          * بترجع {order, items, payment} — الواجهة بتعرض الفاتورة بعد كده بس.
          */
-        async settle(orderId, method, received) {
+        /** الباقي على الطلب = الإجمالي − المدفوع. */
+        async remaining(orderId) {
+            const order = await Repo.getOrder(orderId);
+            if (!order) fail('الطلب غير موجود');
+            return Math.max(0, Math.round(((order.total || 0) - (order.paidTotal || 0)) * 100) / 100);
+        },
+
+        /**
+         * تسجيل دفعة (كاملة أو جزئية).
+         * amount: المبلغ اللي العميل بيدفعه دلوقتي. لو null/فاضي = الباقي كله.
+         * received: المبلغ المستلم كاش (اختياري) — الزيادة بترجع باقي للعميل.
+         */
+        async pay(orderId, method, amount, received) {
             guardLogin();
             const m = validate.method(method);
             const order = await Repo.getOrder(orderId);
             if (!order) fail('الطلب غير موجود');
-            if (order.status !== 'open') fail('الطلب مش مفتوح — مينفعش يتحصل تاني');
+            if (order.status === 'settled') fail('الطلب متسجل بالكامل — مينفعش يتحصل تاني');
+            if (order.status === 'void') fail('الطلب ملغي');
             if (!(order.items || []).length) fail('مفيش أصناف في الطلب');
+
             const total = validate.money(order.total, 'إجمالي الطلب');
-            const rec = validate.received(received, total, m);
-            return Repo.settleOrder(orderId, m, rec);
+            const remaining = Math.max(0, Math.round((total - (order.paidTotal || 0)) * 100) / 100);
+            if (remaining <= 0) fail('الطلب مسدد بالكامل');
+
+            const wantsAll = amount == null || amount === '';
+            const value = wantsAll ? remaining : validate.money(amount, 'المبلغ المدفوع');
+            if (!(value > 0)) fail('المبلغ لازم يكون أكبر من صفر');
+
+            let rec = null;
+            if (m === 'cash' && received != null && received !== '') {
+                rec = validate.money(received, 'المبلغ المستلم');
+                if (rec + 0.001 < Math.min(value, remaining)) fail('المبلغ المستلم أقل من المطلوب');
+            }
+            return Repo.addPayment(orderId, m, value, rec);
+        },
+
+        /** دفع الباقي بالكامل (توافق للخلف مع الشاشات القديمة). */
+        async settle(orderId, method, received) {
+            return this.pay(orderId, method, null, received);
+        },
+
+        /** كل دفعات الطلب. */
+        async payments(orderId) {
+            guardLogin();
+            return Repo.paymentsForOrder(orderId);
         },
 
         async void(orderId, reason) {
