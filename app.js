@@ -893,7 +893,33 @@
     }
 
     /** تحميل الشاشات والبيانات بعد الدخول. */
+    // حماية: لو التطبيق ما اشتغلش في ١٠ ثواني (داتابيز تالفة أو متصفح قديم) نظهر رسالة بدل شاشة فاضية
+    window.__luccaBooted = false;
+    setTimeout(() => {
+        if (window.__luccaBooted) return;
+        const box = document.createElement('div');
+        box.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#0F172A;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;font-family:inherit';
+        box.innerHTML = '<div style="font-size:1.2rem;font-weight:800">البرنامج ما فتحش صح</div><div style="opacity:.8;max-width:420px;line-height:1.7">غالباً بيانات المتصفح محتاجة تصفير. اضغط الزر تحت — بيانات الأوردرات المحفوظة على السيرفر مش هتتأثر.</div>';
+        const b = document.createElement('button');
+        b.textContent = '🔄 تصفير بيانات المتصفح وإعادة الفتح';
+        b.style.cssText = 'padding:14px 22px;border-radius:14px;border:0;background:#1D4ED8;color:#fff;font-size:1rem;font-weight:800;cursor:pointer';
+        b.onclick = async () => {
+            try {
+                indexedDB.deleteDatabase('lucca_cashier');
+                localStorage.clear();
+                const regs = await navigator.serviceWorker.getRegistrations();
+                for (const r of regs) await r.unregister();
+                const keys = await caches.keys();
+                for (const k of keys) await caches.delete(k);
+            } catch (e) { /* تجاهل */ }
+            location.reload();
+        };
+        box.appendChild(b);
+        document.body.appendChild(box);
+    }, 10000);
+
     async function startApp() {
+        window.__luccaBooted = true;
         try {
             const [cats, prods] = await Promise.all([S.menu.categories(), S.menu.products()]);
             state.categories = cats;
