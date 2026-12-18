@@ -11,6 +11,16 @@
 
     const S = window.LuccaServices;
     const money = (n) => (Number(n) || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 }) + ' ج.م';
+    const num = (n) => Number(n || 0).toLocaleString('ar-EG');
+    /** جمع عربي مبسّط: ١ فاتورة / فاتورتين / ٣ فواتير / ١١ فاتورة */
+    function plural(n, one, two, few, many) {
+        const v = Number(n) || 0;
+        if (v === 1) return one;
+        if (v === 2) return two;
+        if (v >= 3 && v <= 10) return num(v) + ' ' + few;
+        return num(v) + ' ' + many;
+    }
+    const invoicesText = (n) => plural(n, 'فاتورة واحدة', 'فاتورتين', 'فواتير', 'فاتورة');
 
     // ---------- أدوات التواريخ (تنسيق YYYY-MM-DD زي باقي التطبيق) ----------
     function dayKey(d) {
@@ -68,13 +78,13 @@
         const cash = r.byMethod.cash || 0;
         const card = (r.byMethod.card || 0) + (r.byMethod.transfer || 0);
         return {
-            headline: 'مبيعات ' + p.label + ': ' + money(r.total) + ' من ' + r.paymentCount + ' فاتورة.',
+            headline: 'مبيعات ' + p.label + ': ' + money(r.total) + ' (' + invoicesText(r.paymentCount) + ').',
             numbers: [
                 { label: 'كاش', value: money(cash) },
                 { label: 'فيزا/تحويل', value: money(card) },
                 { label: 'متوسط الفاتورة', value: money(r.avgTicket) }
             ],
-            detail: 'المصدر: ' + r.paymentCount + ' عملية دفع مسجلة' + (r.settledCount ? ' على ' + r.settledCount + ' أوردر' : '') + '.'
+            detail: 'المصدر: ' + plural(r.paymentCount, 'عملية دفع واحدة', 'عمليتي دفع', 'عمليات دفع', 'عملية دفع') + ' مسجلة' + (r.settledCount ? ' على ' + plural(r.settledCount, 'أوردر واحد', 'أوردرين', 'أوردرات', 'أوردر') : '') + '.'
         };
     }
 
@@ -111,7 +121,7 @@
         return {
             headline: 'متوسط الفاتورة ' + p.label + ': ' + money(r.avgTicket) + '.',
             numbers: [
-                { label: 'عدد الفواتير', value: String(r.invoices) },
+                { label: 'عدد الفواتير', value: num(r.invoices) },
                 { label: 'الإجمالي', value: money(r.total) }
             ],
             detail: 'المتوسط = إجمالي المدفوع ÷ عدد الفواتير المدفوعة.'
@@ -125,11 +135,11 @@
             return {
                 headline: 'مفيش صنف هامشه أقل من ٣٠% — أو لسه مفيش مكوّنات محددة.',
                 numbers: [],
-                detail: 'لو لسه محددتش مكوّنات الأصناف، ادخل تاب "المخزون ← الكوست" وحدد مكوّنات كل صنف، وبعدها هاقدر أقولك الهامش الحقيقي.'
+                detail: 'الهامش بيتحسب للأصناف اللي ليها مكوّنات محددة بس. لو ناقص أصناف، ادخل "المخزون ← الكوست" وحدد مكوّناتها.'
             };
         }
         return {
-            headline: rows.length + ' صنف هامشهم ضعيف (أقل من ٣٠%):',
+            headline: plural(rows.length, 'صنف واحد هامشه ضعيف', 'صنفين هامشهم ضعيف', 'أصناف هامشهم ضعيف', 'صنف هامشهم ضعيف') + ' (أقل من ٣٠%):',
             numbers: rows.slice(0, 5).map((r) => ({ label: r.name, value: 'هامش ' + r.marginPct + '% · كوست ' + r.costPct + '%' })),
             detail: 'الهامش = (السعر − التكلفة) ÷ السعر. الأصناف دي محتاجة مراجعة سعر أو تقليل تكلفة.'
         };
@@ -146,7 +156,7 @@
             };
         }
         return {
-            headline: rows.length + ' مكوّن قرب يخلص:',
+            headline: plural(rows.length, 'مكوّن واحد قرب يخلص', 'مكوّنين قرب يخلصوا', 'مكوّنات قربت تخلص', 'مكوّن قرب يخلص') + ':',
             numbers: rows.slice(0, 5).map((r) => ({ label: r.name, value: r.stock + ' ' + r.unit + ' (حد التنبيه ' + r.minStock + ')' })),
             detail: 'سجّل فاتورة مشتريات من تاب المشتريات والمخزون هيتحدث لوحده.'
         };
