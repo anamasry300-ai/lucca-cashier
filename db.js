@@ -505,24 +505,24 @@
             }
             s.orders.put(order);
 
-            // استرداد كامل لطلب كان متحصل → نرجّع المخزون اللي اتخصم
+            // استرداد كامل لطلب كان متحصل → نرجّع بالظبط اللي اتخصم وقت البيع
             if (full && order.settledAt) {
-                const recipes = await reqToPromise(s.recipes.getAll());
-                const byProduct = {};
-                recipes.forEach((r) => { byProduct[r.productId] = r; });
-                for (const it of items) {
-                    const rec = byProduct[it.productId];
-                    if (!rec || !(rec.lines || []).length) continue;
-                    for (const line of rec.lines) {
-                        const ing = await reqToPromise(s.ingredients.get(line.ingredientId));
-                        if (!ing) continue;
-                        const back = Number(line.qty || 0) * Number(it.qty || 0);
-                        if (!back) continue;
-                        ing.stock = Math.round((Number(ing.stock || 0) + back) * 1000) / 1000;
-                        s.ingredients.put(ing);
-                        s.stock_moves.put({ id: uid('mv'), ingredientId: ing.id, qty: back, type: 'refund', ref: orderId, at: now.toISOString(), day: dayKey(now) });
-                        s.outbox.put({ id: uid('ob'), entity: 'ingredients', entityId: ing.id, op: 'upsert', payload: ing, at: now.toISOString(), synced: 0 });
+                const moves = await reqToPromise(s.stock_moves.getAll());
+                const back = {};
+                moves.forEach((m) => {
+                    if (m.ref === orderId && m.type === 'sale') {
+                        back[m.ingredientId] = Math.round(((back[m.ingredientId] || 0) + Math.abs(Number(m.qty) || 0)) * 1000) / 1000;
                     }
+                });
+                for (const ingId of Object.keys(back)) {
+                    const qtyBack = back[ingId];
+                    if (!qtyBack) continue;
+                    const ing = await reqToPromise(s.ingredients.get(ingId));
+                    if (!ing) continue;
+                    ing.stock = Math.round((Number(ing.stock || 0) + qtyBack) * 1000) / 1000;
+                    s.ingredients.put(ing);
+                    s.stock_moves.put({ id: uid('mv'), ingredientId: ing.id, qty: qtyBack, type: 'refund', ref: orderId, at: now.toISOString(), day: dayKey(now) });
+                    s.outbox.put({ id: uid('ob'), entity: 'ingredients', entityId: ing.id, op: 'upsert', payload: ing, at: now.toISOString(), synced: 0 });
                 }
             }
 
@@ -672,9 +672,12 @@
                     if (!ing) continue;
                     const used = Number(line.qty || 0) * Number(it.qty || 0);
                     if (!used) continue;
-                    ing.stock = Math.max(0, Number(ing.stock || 0) - used);
+                    const available = Number(ing.stock || 0);
+                    const applied = Math.min(used, available);
+                    ing.stock = Math.max(0, available - used);
                     s.ingredients.put(ing);
-                    s.stock_moves.put({ id: uid('mv'), ingredientId: ing.id, qty: -used, type: 'sale', ref: orderId, at: now.toISOString(), day: dayKey(now) });
+                    // بنسجل اللي اتخصم فعلاً — عشان الاسترداد يرجّع نفس الرقم بالظبط
+                    s.stock_moves.put({ id: uid('mv'), ingredientId: ing.id, qty: -applied, requested: used, type: 'sale', ref: orderId, at: now.toISOString(), day: dayKey(now) });
                     s.outbox.put({ id: uid('ob'), entity: 'ingredients', entityId: ing.id, op: 'upsert', payload: ing, at: now.toISOString(), synced: 0 });
                 }
             }
