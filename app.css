@@ -202,9 +202,9 @@ main{padding:20px;max-width:1400px;margin:0 auto}
   .cart-pane{display:none}
   .cart-pane.mobile-open{display:block;position:fixed;inset:auto 0 0 0;z-index:45;border-radius:22px 22px 0 0;max-height:78vh;overflow:auto}
 }
-.cart-bar .info{flex:1 1 auto;min-width:0;display:flex;align-items:baseline;gap:8px;white-space:nowrap;overflow:hidden}
-.cart-bar .info .l1{font-size:.78rem;opacity:.8}
-.cart-bar .info .l2{font-size:1.15rem;font-weight:800}
+.cart-bar .info{flex:1 1 0%;min-width:0;display:block;white-space:nowrap}
+.cart-bar .info .l1{font-size:.78rem;opacity:.8;margin-left:8px}
+.cart-bar .info .l2{font-size:1.15rem;font-weight:800;display:inline}
 .cart-bar .btn{min-height:52px}
 
 /* ================= مودالات ================= */
@@ -311,9 +311,9 @@ main{padding:20px;max-width:1400px;margin:0 auto}
 
   /* شريط السلة السفلي */
   .cart-bar{gap:10px;padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
-  .cart-bar .info{flex:1 1 auto;min-width:0;text-align:right;display:flex;align-items:baseline;gap:6px}
-  .cart-bar .info .l1{font-size:.74rem;opacity:.8}
-  .cart-bar .info .l2{font-size:1.1rem;font-weight:800}
+  .cart-bar .info{flex:1 1 0%;min-width:0;text-align:right;display:block}
+  .cart-bar .info .l1{font-size:.74rem;opacity:.8;margin-left:6px}
+  .cart-bar .info .l2{font-size:1.1rem;font-weight:800;display:inline}
   .cart-bar .btn{flex:0 0 auto;min-height:50px;padding:0 16px;font-size:.95rem}
   #netPill{display:none}
   body.order-open{padding-bottom:104px}
