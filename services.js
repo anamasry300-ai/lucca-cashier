@@ -258,6 +258,7 @@
             if (n.length < 2) fail('اكتب اسم صحيح (حرفين على الأقل)');
             if (!['cashier', 'manager'].includes(role)) fail('اختار دور صحيح');
             if (!/^\d{4,8}$/.test(String(pin || ''))) fail('الكود لازم من ٤ لـ ٨ أرقام');
+            if (Auth.isWeakPin(pin)) fail('الكود ده سهل جداً — اختار كود مش متكرر ولا متسلسل (زي ٢٧٤٨)');
             const existing = await Repo.findUserByName(n);
             if (existing) fail('فيه مستخدم بنفس الاسم');
             const user = {
@@ -269,10 +270,12 @@
                 createdAt: new Date().toISOString()
             };
             await Repo.saveUser(user);
+            await Repo.auditLog('user.create', { name: user.name, role: user.role }, actorInfo());
             return { id: user.id, name: user.name, role: user.role, active: true };
         },
 
         async setActive(id, active) {
+            await Repo.auditLog('user.set_active', { id: id, active: !!active }, actorInfo());
             const me = guardManager();
             if (id === me.userId && active === false) fail('مش ممكن توقف حسابك انت');
             const users = await Repo.listUsers();
@@ -327,11 +330,14 @@
                 sort: existing ? existing.sort : 999,
                 active: input.active !== false
             };
-            return Repo.saveProduct(product);
+            const saved = await Repo.saveProduct(product);
+            await Repo.auditLog('product.save', { id: saved.id, name: saved.name, price: saved.price, was: existing ? existing.price : null }, actorInfo());
+            return saved;
         },
 
         async setActive(id, active) {
             guardManager();
+            await Repo.auditLog('product.set_active', { id: id, active: !!active }, actorInfo());
             const products = await Repo.listProducts();
             const p = products.find((x) => x.id === id);
             if (!p) fail('الصنف غير موجود');
@@ -568,6 +574,23 @@
     };
 
     // ================= الإعدادات =================
+    // ---------- أمان: سجل + عداد محاولات (بدون اشتراط مدير) ----------
+    function actorInfo() {
+        const who = Auth.currentUser ? Auth.currentUser() : null;
+        return who ? { name: who.name, role: who.role } : null;
+    }
+
+    const SecurityService = {
+        async audit(action, detail) {
+            const who = Auth.currentUser ? Auth.currentUser() : null;
+            return Repo.auditLog(action, typeof detail === 'string' ? detail : JSON.stringify(detail || {}), who ? { name: who.name, role: who.role } : null);
+        },
+        async getFail() { return Repo.getSystemSetting('loginFail', { count: 0, lockedUntil: 0 }); },
+        async setFail(value) { return Repo.setSystemSetting('loginFail', value); },
+        async isLockdown() { const v = await Repo.getSystemSetting('lockdown', { on: false }); return !!(v && v.on); },
+        async setLockdown(value) { return Repo.setSystemSetting('lockdown', value); }
+    };
+
     const SettingsService = {
         async get(key, fallback) { return Repo.getSetting(key, fallback); },
         async set(key, value) { guardManager(); return Repo.setSetting(key, value); },
@@ -588,6 +611,7 @@
         report: ReportService,
         backup: BackupService,
         settings: SettingsService,
+        security: SecurityService,
         METHODS
     };
 })(window);

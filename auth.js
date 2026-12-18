@@ -102,6 +102,25 @@
         return current;
     }
 
+
+    // ================= قوة الكود =================
+    /** أكواد ممنوعة: متكررة، متسلسلة، أو من قايمة الأكواد الشائعة. */
+    const WEAK_PINS = ['1234', '1111', '0000', '123456', '000000', '111111', '1212', '4321', '2222', '5555', '9999', '1122', '1313', '2000', '1990'];
+    function isWeakPin(pin) {
+        const p = String(pin || '').trim();
+        if (!/^\d{4,8}$/.test(p)) return true;
+        if (WEAK_PINS.indexOf(p) !== -1) return true;
+        if (/^(\d)\1+$/.test(p)) return true;                       // 1111 / 222222
+        const seqUp = '0123456789', seqDown = '9876543210';
+        if (seqUp.indexOf(p) !== -1 || seqDown.indexOf(p) !== -1) return true;  // 1234 / 4321
+        if (/^(\d{2})\1+$/.test(p)) return true;                     // 121212
+        return false;
+    }
+    function assertStrongPin(pin) {
+        if (isWeakPin(pin)) throw new Error('الكود ده سهل جداً — اختار كود من ٤ لـ ٨ أرقام مش متكرر ولا متسلسل (زي ٢٧٤٨)');
+        return String(pin);
+    }
+
     // ================= الدخول والخروج =================
     async function hasUsers() {
         return (await Repo.countUsers()) > 0;
@@ -113,6 +132,7 @@
         const n = String(name || '').trim();
         if (n.length < 2) throw new Error('اكتب اسم صحيح');
         if (!/^\d{4,8}$/.test(String(pin || ''))) throw new Error('الكود لازم من ٤ لـ ٨ أرقام');
+        assertStrongPin(pin);
         const user = {
             id: 'u-' + Date.now().toString(36),
             name: n,
@@ -217,6 +237,8 @@
         currentUser,
         role,
         isManager,
+        isWeakPin,
+        assertStrongPin,
         requireLogin,
         requireManager,
         configureIdle,

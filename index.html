@@ -2,13 +2,16 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://*.workers.dev https://*.pages.dev; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f172a">
 <title>لوكا كاشير</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.1.0">
+<link rel="stylesheet" href="app.css?v=2.2.0">
 </head>
 <body>
 
@@ -28,6 +31,7 @@
             <button class="btn ghost" id="btnReport" type="button">📊 تقرير اليوم</button>
             <button class="btn ghost" id="btnUsers" type="button">👤 المستخدمين</button>
             <button class="btn ghost" id="btnSettings" type="button">⚙️ إعدادات</button>
+            <button class="btn ghost" id="btnLockdown" type="button">🔒 قفل فوري</button>
             <button class="btn ghost" id="btnLogout" type="button">🚪 خروج</button>
         </div>
         <button class="btn ghost more-btn" id="btnMore" type="button" aria-label="القائمة">☰</button>
@@ -119,6 +123,22 @@
     <input type="search" id="menuSearch" class="search" placeholder="ابحث عن صنف…" autocomplete="off">
     <div id="menuList" class="menu-admin-list"></div>
 </section>
+
+<!-- ============ القفل الفوري ============ -->
+<div id="lockdownScreen" class="lockdown-screen" hidden>
+    <div class="lockdown-card">
+        <div class="lockdown-icon">🔒</div>
+        <h2>البرنامج مقفول</h2>
+        <p class="muted">اتقفل من شاشة "قفل فوري" — الفتح بكود مدير بس.</p>
+        <label>اسم المدير
+            <input id="lockdownName" type="text" autocomplete="off" placeholder="اسمك">
+        </label>
+        <label>كود المدير
+            <input id="lockdownPin" type="password" inputmode="numeric" autocomplete="off" placeholder="••••">
+        </label>
+        <button class="btn" id="btnUnlock" type="button">فتح</button>
+    </div>
+</div>
 
 <!-- ============ باتمان ============ -->
 <section id="screen-batman" class="screen">
@@ -388,13 +408,13 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="menu.js?v=2.1.0"></script>
-<script src="db.js?v=2.1.0"></script>
-<script src="auth.js?v=2.1.0"></script>
-<script src="services.js?v=2.1.0"></script>
-<script src="printer.js?v=2.1.0"></script>
-<script src="stock.js?v=2.1.0"></script>
-<script src="batman.js?v=2.1.0"></script>
-<script src="app.js?v=2.1.0"></script>
+<script src="menu.js?v=2.2.0"></script>
+<script src="db.js?v=2.2.0"></script>
+<script src="auth.js?v=2.2.0"></script>
+<script src="services.js?v=2.2.0"></script>
+<script src="printer.js?v=2.2.0"></script>
+<script src="stock.js?v=2.2.0"></script>
+<script src="batman.js?v=2.2.0"></script>
+<script src="app.js?v=2.2.0"></script>
 </body>
 </html>

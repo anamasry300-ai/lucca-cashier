@@ -949,12 +949,36 @@
         } catch (e) { toast(e.message || 'تعذر إنشاء الحساب', 'error'); }
     }
 
+    // ================= قفل المحاولات الفاشلة (محفوظ مش في الذاكرة) =================
+    async function failState() {
+        return (await S.security.getFail()) || { count: 0, lockedUntil: 0, name: '' };
+    }
+
     async function doLogin() {
+        const name = ($('#loginName').value || '').trim();
+        const fs = await failState();
+        if (fs.lockedUntil && Date.now() < fs.lockedUntil) {
+            const secs = Math.ceil((fs.lockedUntil - Date.now()) / 1000);
+            toast('الدخول مقفول مؤقتاً — استنى ' + secs + ' ثانية', 'error');
+            return;
+        }
         try {
-            const user = await A.login($('#loginName').value, $('#loginPin').value);
+            const user = await A.login(name, $('#loginPin').value);
             $('#loginPin').value = '';
+            await S.security.setFail({ count: 0, lockedUntil: 0, name: name });
+            await S.security.audit('auth.login.ok', { name: name, role: user.role });
             await afterLogin(user);
-        } catch (e) { toast(e.message || 'تعذر الدخول', 'error'); }
+        } catch (e) {
+            const prev = await failState();
+            const count = (prev.count || 0) + 1;
+            let lockedUntil = 0;
+            let msg = e.message || 'تعذر الدخول';
+            if (count >= 10) { lockedUntil = Date.now() + 15 * 60 * 1000; msg = 'محاولات كتير غلط — الحساب مقفول ١٥ دقيقة'; }
+            else if (count >= 5) { lockedUntil = Date.now() + 60 * 1000; msg = 'محاولات كتير غلط — استنى دقيقة وجرب تاني'; }
+            await S.security.setFail({ count: count, lockedUntil: lockedUntil, name: name, at: new Date().toISOString() });
+            await S.security.audit('auth.login.fail', { name: name, attempt: count, locked: lockedUntil > 0 });
+            toast(msg, 'error');
+        }
     }
 
     // ================== المستخدمين ==================
@@ -1004,6 +1028,35 @@
         });
     }, 30000);
 
+    // ================== القفل الفوري ==================
+    async function activateLockdown(reason) {
+        await S.security.setLockdown({ on: true, at: new Date().toISOString(), by: (A.currentUser() || {}).name || '', reason: reason || '' });
+        await S.security.audit('security.lockdown.on', { reason: reason || '' });
+        A.logout();
+        showLockdown();
+    }
+
+    function showLockdown() {
+        const el2 = $('#lockdownScreen');
+        if (el2) el2.hidden = false;
+    }
+
+    async function tryUnlock() {
+        const name = ($('#lockdownName').value || '').trim();
+        const pin = $('#lockdownPin').value || '';
+        try {
+            const user = await A.login(name, pin);
+            if (user.role !== 'manager') { A.logout(); throw new Error('القفل الفوري بيفتح بكود مدير بس'); }
+            await S.security.setLockdown({ on: false, at: new Date().toISOString() });
+            await S.security.audit('security.lockdown.off', { by: user.name });
+            $('#lockdownScreen').hidden = true;
+            $('#lockdownPin').value = '';
+            await afterLogin(user);
+        } catch (e) {
+            toast(e.message || 'كود غلط', 'error');
+        }
+    }
+
     // ================== التشغيل ==================
     async function boot() {
         try {
@@ -1012,6 +1065,7 @@
 
             // بوابة الدخول: أول تشغيل = إنشاء مدير، بعدها جلسة محفوظة أو كود
             if (!(await A.hasUsers())) { showAuth('setup'); return; }
+            if (await S.security.isLockdown()) { showLockdown(); return; }
             const resumed = A.resume();
             if (!resumed) { showAuth('login'); return; }
             hideAuth();
@@ -1131,11 +1185,18 @@
         $('#btnExportCsv').onclick = exportCsv;
         $('#btnExportJson').onclick = exportJson;
         $('#btnBackup').onclick = exportJson;
+        $('#btnLockdown').onclick = async () => {
+            if (!confirm('قفل البرنامج فوراً؟ كل الشاشات هتتقفل والفتح بكود مدير بس.')) return;
+            await activateLockdown('من قائمة المدير');
+        };
+        $('#btnUnlock').onclick = tryUnlock;
         $('#btnRestore').onclick = () => $('#restoreFile').click();
         $('#restoreFile').onchange = async (e) => {
             const file = e.target.files && e.target.files[0];
             if (!file) return;
             if (!confirm('استعادة النسخة هتضيف/تستبدل البيانات الحالية. نكمل؟')) return;
+            // نسخة أمان تلقائية قبل أي عملية مدمّرة
+            try { await S.backup.autoSnapshot(); await S.security.audit('backup.before_restore', { file: e.target.files[0] ? e.target.files[0].name : '' }); } catch (err) { /* مش حرج */ }
             try {
                 const text = await file.text();
                 await S.backup.restore(JSON.parse(text));

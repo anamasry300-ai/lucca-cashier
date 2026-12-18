@@ -901,6 +901,24 @@
         return rows.filter((p) => p.orderId === orderId).sort((a, b) => String(a.paidAt).localeCompare(String(b.paidAt)));
     }
 
+    /** تسجيل حدث أمني/إداري في سجل التدقيق. */
+    async function auditLog(action, detail, by) {
+        return run(['audit'], 'readwrite', (s) => {
+            s.audit.put({ id: uid('au'), at: new Date().toISOString(), action: action, detail: detail || '', by: by || actor() });
+        });
+    }
+
+    /** إعدادات محفوظة بدون اشتراط صلاحية مدير (تُستخدم لعداد المحاولات وحالة القفل فقط). */
+    async function setSystemSetting(key, value) {
+        return run(['settings'], 'readwrite', (s) => {
+            s.settings.put({ key: key, value: value });
+        });
+    }
+
+    async function getSystemSetting(key, fallback) {
+        return getSetting(key, fallback);
+    }
+
     // ---------- المخزون والمشتريات والكوست ----------
     async function listIngredients() {
         const db = await openDb();
@@ -1124,6 +1142,9 @@
         markPrinted,
         dayReport,
         rangeReport,
+        auditLog,
+        setSystemSetting,
+        getSystemSetting,
         recentOrders,
         exportAll,
         importAll,
