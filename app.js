@@ -690,6 +690,28 @@
         kpis.appendChild(kpi('طلبات لسه مفتوحة', String(r.openCount), r.voidCount ? (r.voidCount + ' ملغي') : ''));
         body.appendChild(kpis);
 
+        // الزيادة تحت المراجعة: دفعات فوق إجمالي الفاتورة
+        if ((r.excessTotal || 0) > 0) {
+            const ex = el('div', 'conflict-bar');
+            ex.textContent = '⚠️ زيادة تحت المراجعة: ' + money(r.excessTotal) + ' ج.م — متحسبتش في إجمالي اليوم';
+            body.appendChild(ex);
+            const exCard = el('div', 'list-card');
+            exCard.appendChild(el('h2', null, 'زيادة تحت المراجعة'));
+            (r.excess || []).forEach((e) => {
+                const row = el('div', 'list-row');
+                row.appendChild(el('span', 'strong', e.orderNumber));
+                row.appendChild(el('span', 'muted', 'إجمالي الفاتورة ' + money(e.total) + ' · ' + e.payments + ' دفعة'));
+                row.appendChild(el('span', 'danger', 'زيادة ' + money(e.excess)));
+                exCard.appendChild(row);
+            });
+            body.appendChild(exCard);
+        }
+        if ((r.doubleOpened || []).length) {
+            const db = el('div', 'conflict-bar');
+            db.textContent = '⚠️ ' + r.doubleOpened.map((d) => 'طاولة ' + d.tableId + ' اتقفلت من ' + d.devices + ' أجهزة').join(' · ');
+            body.appendChild(db);
+        }
+
         // تحذير أحمر: أي فاتورة عليها دفعات أكتر من اللازم
         const dups = r.duplicatePayments || [];
         if (dups.length) {

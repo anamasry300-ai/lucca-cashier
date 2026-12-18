@@ -749,22 +749,83 @@
         const payments = await reqToPromise(tx.objectStore('payments').index('day').getAll(d));
         const orders = await reqToPromise(tx.objectStore('orders').index('day').getAll(d));
 
+        const orderById = {};
+        orders.forEach((o) => { orderById[o.id] = o; });
+
+        // سقف لكل أوردر: اللي بيتحسب = الأقل بين مجموع دفعاته وإجمالي الأوردر
+        const byOrder = {};
+        payments.forEach((p) => {
+            const key = p.orderId || ('no-order-' + p.id);
+            byOrder[key] = byOrder[key] || [];
+            byOrder[key].push(p);
+        });
+
         const byMethod = { cash: 0, card: 0, transfer: 0 };
-        payments.forEach((p) => { byMethod[p.method] = (byMethod[p.method] || 0) + (p.amount || 0); });
-        const total = payments.reduce((s2, p) => s2 + (p.amount || 0), 0);
+        let total = 0;
+        const excess = [];
+        const doubleTables = {};
+
+        Object.keys(byOrder).forEach((orderId) => {
+            const rows = byOrder[orderId].slice().sort((a, b) => String(a.paidAt || '').localeCompare(String(b.paidAt || '')));
+            const order = orderById[orderId];
+            const cap = order ? Math.max(0, Number(order.total) || 0) : rows.reduce((a, p) => a + Math.max(0, Number(p.amount) || 0), 0);
+            let used = 0;
+            let over = 0;
+            rows.forEach((p) => {
+                const amt = Number(p.amount) || 0;
+                if (amt <= 0) { // استرداد بيقلل المحسوب
+                    byMethod[p.method] = (byMethod[p.method] || 0) + amt;
+                    total += amt;
+                    used += amt;
+                    return;
+                }
+                const room = Math.max(0, cap - used);
+                const counted = Math.min(amt, room);
+                byMethod[p.method] = (byMethod[p.method] || 0) + counted;
+                total += counted;
+                used += counted;
+                if (amt > counted) over += amt - counted;
+            });
+            if (over > 0.005) {
+                excess.push({
+                    orderId: orderId,
+                    orderNumber: order ? order.orderNumber : orderId,
+                    total: cap,
+                    excess: Math.round(over * 100) / 100,
+                    payments: rows.length
+                });
+            }
+        });
+
+        // نفس الطاولة اتقفلت من أكتر من جهاز (بغض النظر عن الدفعات)
+        orders.forEach((o) => {
+            if (o.tableId == null || o.status !== 'settled') return;
+            const k = String(o.tableId);
+            doubleTables[k] = doubleTables[k] || new Set();
+            doubleTables[k].add(String(o.deviceId || '?'));
+        });
+
+        const doubleOpened = Object.keys(doubleTables)
+            .filter((t) => doubleTables[t].size > 1)
+            .map((t) => ({ tableId: Number(t), devices: doubleTables[t].size }));
+
         const openCount = orders.filter((o) => o.status === 'open').length;
         const voidCount = orders.filter((o) => o.status === 'void').length;
+        const excessTotal = excess.reduce((a, e) => a + e.excess, 0);
 
         return {
             day: d,
-            total: total,
+            total: Math.round(total * 100) / 100,
             byMethod: byMethod,
             paymentCount: payments.length,
             orderCount: orders.filter((o) => o.status === 'settled').length,
             openCount: openCount,
             voidCount: voidCount,
             payments: payments.sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || '')),
-            orders: orders.sort((a, b) => (b.openedAt || '').localeCompare(a.openedAt || ''))
+            orders: orders.sort((a, b) => (b.openedAt || '').localeCompare(a.openedAt || '')),
+            excess: excess,
+            excessTotal: Math.round(excessTotal * 100) / 100,
+            doubleOpened: doubleOpened
         };
     }
 
