@@ -1396,7 +1396,13 @@
         btn.disabled = true;
         try {
             const text = await uploadVoice(blob);
-            if (!text || text.replace(/[^\p{L}\p{N}]/gu, '').length < 3) { toast('مسمعتش كلام واضح — جرّب تاني', 'error'); return; }
+            const letters = (text || '').replace(/[^\p{L}\p{N}]/gu, '');
+            const hasArabic = /[\u0600-\u06FF]/.test(text || '');
+            if (letters.length < 3 || !hasArabic) {
+                // Whisper بيرجّع جُمل إنجليزي مالهاش معنى على صوت مش كلام
+                toast('مسمعتش كلام واضح — جرّب تاني', 'error');
+                return;
+            }
             $('#batmanQ').value = text;
             await askBatman();
         } catch (e) {
