@@ -30,8 +30,8 @@
         return Array.from(a).map((b) => b.toString(16).padStart(2, '0')).join('');
     }
 
-    async function cfg() { return (await S.settings.get(CFG_KEY, null)) || null; }
-    async function saveCfg(v) { await S.settings.set(CFG_KEY, v); }
+    async function cfg() { return (await Repo.getSetting(CFG_KEY, null)) || null; }
+    async function saveCfg(v) { await Repo.setSetting(CFG_KEY, v); }
 
     async function call(path, body, opts) {
         const o = opts || {};
