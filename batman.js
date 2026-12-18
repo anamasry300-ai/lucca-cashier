@@ -93,11 +93,11 @@
         const r = await S.report.paymentMix(p.from, p.to);
         if (!r.total) return { headline: 'مفيش مدفوعات ' + p.label + ' عشان نحسب النسبة.', numbers: [], detail: 'سجّل أول فاتورة وأنا أحسبها فوراً.' };
         return {
-            headline: 'طرق الدفع ' + p.label + ': كاش ' + r.cashPct + '% وفيزا ' + r.cardPct + '%.',
+            headline: 'طرق الدفع ' + p.label + ': كاش ' + num(r.cashPct) + '% وفيزا ' + num(r.cardPct) + '%.',
             numbers: [
-                { label: 'كاش', value: money(r.cash) + ' (' + r.cashPct + '%)' },
-                { label: 'فيزا', value: money(r.card) + ' (' + r.cardPct + '%)' },
-                { label: 'تحويل', value: money(r.transfer) + ' (' + r.transferPct + '%)' }
+                { label: 'كاش', value: money(r.cash) + ' (' + num(r.cashPct) + '%)' },
+                { label: 'فيزا', value: money(r.card) + ' (' + num(r.cardPct) + '%)' },
+                { label: 'تحويل', value: money(r.transfer) + ' (' + num(r.transferPct) + '%)' }
             ],
             detail: 'الإجمالي ' + money(r.total) + ' ' + p.label + '.'
         };
