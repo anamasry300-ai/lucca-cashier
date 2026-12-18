@@ -420,9 +420,11 @@
             const received = method === 'cash' ? S.num.parse($('#cashReceived').value || amount) : null;
             const result = await S.order.pay(orderId, method, amount, received);
             if (!result.settled) {
-                // دفعة جزئية: الطلب بيفضل مفتوح بالباقي
+                // دفعة جزئية: إيصال بالمدفوع والمتبقي، والطلب بيفضل مفتوح
                 $('#payModal').hidden = true;
                 state.order = await DB.getOrder(orderId);
+                state.lastReceipt = result;
+                showReceipt(result);
                 renderCart();
                 await renderTables();
                 toast('تم تسجيل دفعة ' + money(result.payment.amount) + ' — المتبقي ' + money(result.remaining), 'ok');
