@@ -363,7 +363,7 @@
         $('#payConfirm').disabled = true;
         $('#payConfirm').textContent = 'تأكيد الدفع';
         $('#payHint').textContent = 'اختار طريقة الدفع الأول.';
-        document.querySelectorAll('.pay-method').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('#payModal .pay-method').forEach((b) => b.classList.remove('active'));
         $('#payModal').hidden = false;
     }
 
@@ -392,7 +392,7 @@
 
     function chooseMethod(method) {
         state.pay.method = method;
-        document.querySelectorAll('.pay-method').forEach((b) => b.classList.toggle('active', b.dataset.method === method));
+        document.querySelectorAll('#payModal .pay-method').forEach((b) => b.classList.toggle('active', b.dataset.method === method));
         const cash = method === 'cash';
         $('#cashRow').hidden = !cash;
         $('#payConfirm').disabled = false;
@@ -1076,7 +1076,7 @@
             if (pane) pane.classList.toggle('mobile-open');
         };
         $('#payCancel').onclick = () => { $('#payModal').hidden = true; };
-        document.querySelectorAll('.pay-method').forEach((b) => {
+        document.querySelectorAll('#payModal .pay-method').forEach((b) => {
             b.onclick = () => chooseMethod(b.dataset.method);
         });
         $('#cashReceived').oninput = () => { if (state.pay) state.pay.receivedTouched = true; updateChange(); };
