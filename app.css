@@ -462,3 +462,11 @@ body.bm-open .bm-fab{display:none;}
 .status-grid > div{background:var(--bg-2);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:4px;}
 .status-grid span{font-size:.78rem;color:var(--muted);}
 .status-grid strong{font-size:1rem;color:var(--ink);font-weight:800;}
+
+/* زر باتمان في الهيدر على الموبايل بدل الزر العايم */
+.bm-top{display:none;}
+@media (max-width:640px){
+  .bm-top{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;font-size:1.05rem;}
+  .bm-fab{display:none;}
+  body.bm-open .bm-top{opacity:.4;}
+}

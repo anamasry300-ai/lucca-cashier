@@ -1118,6 +1118,7 @@
         $('#btnStockBack').onclick = () => showScreen('screen-tables');
         $('#btnBatman').onclick = () => openBatmanDrawer();
         $('#batmanFab').onclick = () => openBatmanDrawer();
+        $('#btnBatmanTop').onclick = () => openBatmanDrawer();
         $('#batmanClose').onclick = () => closeBatmanDrawer();
         $('#batmanMic').onclick = toggleMic;
         document.addEventListener('keydown', (e) => {
