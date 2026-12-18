@@ -7,6 +7,7 @@
 
     const DB = window.LuccaDB;      // المستودع (Repository) — للقراءة العامة والنسخ
     const S = window.LuccaServices;  // الخدمات — كل قواعد العمل والتحقق هنا
+    const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
 
     const state = {
@@ -484,7 +485,8 @@
                 const row = el('div', 'list-row');
                 const label = { cash: 'كاش', card: 'فيزا', transfer: 'تحويل' }[p.method] || p.method;
                 const t = new Date(p.paidAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
-                row.appendChild(el('span', null, t + ' — ' + (p.orderNumber || '') + ' — ' + label));
+                const by = (p.receivedBy && p.receivedBy.name) ? (' · ' + p.receivedBy.name) : '';
+                row.appendChild(el('span', null, t + ' — ' + (p.orderNumber || '') + ' — ' + label + by));
                 row.appendChild(el('strong', null, money(p.amount)));
                 payCard.appendChild(row);
             });
@@ -499,7 +501,8 @@
             r.orders.slice(0, 60).forEach((o) => {
                 const row = el('div', 'list-row');
                 const st = o.status === 'settled' ? 'مدفوع' : o.status === 'void' ? 'ملغي' : 'مفتوح';
-                row.appendChild(el('span', null, o.orderNumber + ' — ' + (o.tableId != null ? ('طاولة ' + o.tableId) : o.type) + ' — ' + st));
+                const who = (o.settledBy && o.settledBy.name) ? (' · ' + o.settledBy.name) : ((o.openedBy && o.openedBy.name) ? (' · ' + o.openedBy.name) : '');
+                row.appendChild(el('span', null, o.orderNumber + ' — ' + (o.tableId != null ? ('طاولة ' + o.tableId) : o.type) + ' — ' + st + who));
                 const right = el('span');
                 right.appendChild(el('strong', null, money(o.total)));
                 if (o.status === 'settled') {
@@ -653,36 +656,157 @@
         net.classList.toggle('ok', navigator.onLine);
     }
 
-    // ================== التشغيل ==================
-    async function boot() {
+    /** تحميل الشاشات والبيانات بعد الدخول. */
+    async function startApp() {
         try {
-            await DB.openDb();
-            await DB.seedIfEmpty(window.LUCCA_MENU || []);
-            const [cats, prods] = await Promise.all([
-                DB.run(['categories'], 'readonly', (s) => s.categories.getAll()),
-                DB.run(['products'], 'readonly', (s) => s.products.getAll())
-            ]);
-            state.categories = cats.sort((a, b) => (a.sort || 0) - (b.sort || 0));
-            state.products = prods.sort((a, b) => (a.sort || 0) - (b.sort || 0));
-            state.activeCategory = state.categories[0] && state.categories[0].id;
+            const [cats, prods] = await Promise.all([S.menu.categories(), S.menu.products()]);
+            state.categories = cats;
+            state.products = prods;
+            state.activeCategory = state.activeCategory || (cats[0] && cats[0].id);
             renderCategories();
 
             state.cafeAddress = await S.settings.get('address', '');
             state.cafePhone = await S.settings.get('phone', '');
             state.cafeFooter = await S.settings.get('footer', '');
+            state.printerWidth = await S.settings.get('printerWidth', 80);
             $('#cashierName').value = await S.settings.get('cashierName', '');
             $('#syncEndpoint').value = await S.settings.get('syncEndpoint', '');
-            $('#printerWidth').value = String(await S.settings.get('printerWidth', 80));
+            $('#printerWidth').value = String(state.printerWidth);
             $('#deviceInfo').textContent = 'معرّف الجهاز: ' + await S.settings.deviceId();
-
+            await initPrinter();
             await renderTables();
             await S.backup.autoSnapshot();
             const snaps = await S.backup.snapshots();
             $('#snapshotInfo').textContent = snaps.length ? ('آخر نسخة تلقائية: ' + snaps[0].id) : '';
+            showScreen('screen-tables');
+        } catch (e) {
+            toast('مشكلة في التشغيل: ' + (e.message || e), 'error');
+        }
+    }
+
+    // ================== الدخول والصلاحيات ==================
+    function showAuth(mode, hint) {
+        const screen = $('#authScreen');
+        if (!screen) return;
+        screen.hidden = false;
+        $('#authSetup').hidden = mode !== 'setup';
+        $('#authLogin').hidden = mode !== 'login';
+        $('#authHint').textContent = hint || '';
+        if (mode === 'setup') $('#setupName').focus();
+        if (mode === 'login') $('#loginName').focus();
+    }
+
+    function hideAuth() {
+        const screen = $('#authScreen');
+        if (screen) screen.hidden = true;
+    }
+
+    function applyRole() {
+        const isManager = A.isManager();
+        ['#btnMenu', '#btnReport', '#btnSettings', '#btnUsers'].forEach((sel) => {
+            const b = $(sel);
+            if (b) b.classList.toggle('role-hide', !isManager);
+        });
+        const pill = $('#userPill');
+        if (pill) {
+            const u = A.currentUser();
+            pill.textContent = u ? (u.name + (isManager ? ' · مدير' : ' · كاشير')) : '—';
+        }
+    }
+
+    async function afterLogin(user) {
+        hideAuth();
+        applyRole();
+        const idle = await S.settings.get('idleMinutes', A.DEFAULT_IDLE_MINUTES);
+        await A.configureIdle(idle);
+        A.onIdleLock(() => {
+            showAuth('login', 'تم القفل تلقائياً بعد ' + A.idleMinutes() + ' دقيقة خمول — اكتب الكود عشان تكمل');
+        });
+        await startApp();
+    }
+
+    async function doSetup() {
+        const name = $('#setupName').value;
+        const pin = $('#setupPin').value;
+        const pin2 = $('#setupPin2').value;
+        if (pin !== pin2) { toast('الكودين مش زي بعض', 'error'); return; }
+        try {
+            const user = await A.createFirstManager({ name: name, pin: pin });
+            await afterLogin(user);
+            toast('تم إنشاء حساب المدير ✓', 'ok');
+        } catch (e) { toast(e.message || 'تعذر إنشاء الحساب', 'error'); }
+    }
+
+    async function doLogin() {
+        try {
+            const user = await A.login($('#loginName').value, $('#loginPin').value);
+            $('#loginPin').value = '';
+            await afterLogin(user);
+        } catch (e) { toast(e.message || 'تعذر الدخول', 'error'); }
+    }
+
+    // ================== المستخدمين ==================
+    async function renderUsers() {
+        const list = $('#usersList');
+        if (!list) return;
+        list.innerHTML = '';
+        let users = [];
+        try { users = await S.users.list(); } catch (e) { list.appendChild(el('p', 'muted', e.message)); return; }
+        users.forEach((u) => {
+            const row = el('div', 'menu-row' + (u.active ? '' : ' off'));
+            const info = el('div', 'info');
+            info.appendChild(el('div', 'nm', u.name));
+            info.appendChild(el('div', 'meta', u.role === 'manager' ? 'مدير' : 'كاشير'));
+            row.appendChild(info);
+            const acts = el('div', 'acts');
+            const toggle = el('button', 'btn ghost small', u.active ? '⏸️ إيقاف' : '↩️ تنشيط');
+            toggle.type = 'button';
+            toggle.onclick = async () => {
+                try { await S.users.setActive(u.id, !u.active); await renderUsers(); toast('تم التحديث', 'ok'); }
+                catch (e) { toast(e.message, 'error'); }
+            };
+            acts.appendChild(toggle);
+            row.appendChild(acts);
+            list.appendChild(row);
+        });
+    }
+
+    async function createUserFromForm() {
+        try {
+            await S.users.create({
+                name: $('#newUserName').value,
+                pin: $('#newUserPin').value,
+                role: $('#newUserRole').value
+            });
+            $('#newUserName').value = '';
+            $('#newUserPin').value = '';
+            await renderUsers();
+            toast('تم إضافة المستخدم ✓', 'ok');
+        } catch (e) { toast(e.message || 'تعذر الإضافة', 'error'); }
+    }
+
+    // ================== التشغيل ==================
+    async function boot() {
+        try {
+            await DB.openDb();
+            await DB.seedIfEmpty(window.LUCCA_MENU || []);
+
+            // بوابة الدخول: أول تشغيل = إنشاء مدير، بعدها جلسة محفوظة أو كود
+            if (!(await A.hasUsers())) { showAuth('setup'); return; }
+            const resumed = A.resume();
+            if (!resumed) { showAuth('login'); return; }
+            hideAuth();
+            applyRole();
+            const idleSetting = await S.settings.get('idleMinutes', A.DEFAULT_IDLE_MINUTES);
+            await A.configureIdle(idleSetting);
+            A.onIdleLock(() => {
+                showAuth('login', 'تم القفل تلقائياً بعد ' + A.idleMinutes() + ' دقيقة خمول — اكتب الكود عشان تكمل');
+            });
 
             if ('serviceWorker' in navigator) {
                 navigator.serviceWorker.register('sw.js').catch(() => {});
             }
+            await startApp();
         } catch (e) {
             toast('مشكلة في التشغيل: ' + (e.message || e), 'error');
         }
@@ -692,6 +816,13 @@
     document.addEventListener('DOMContentLoaded', () => {
         boot();
 
+        $('#btnSetup').onclick = doSetup;
+        $('#btnLogin').onclick = doLogin;
+        $('#loginPin').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+        $('#btnLogout').onclick = () => { A.logout(); state.order = null; showAuth('login', 'تم الخروج'); };
+        $('#btnUsers').onclick = async () => { await renderUsers(); showScreen('screen-users'); };
+        $('#btnUsersBack').onclick = () => showScreen('screen-tables');
+        $('#btnCreateUser').onclick = createUserFromForm;
         $('#btnReport').onclick = async () => { await renderReport(); showScreen('screen-report'); };
         $('#btnReportBack').onclick = () => showScreen('screen-tables');
         $('#btnSettings').onclick = () => showScreen('screen-settings');

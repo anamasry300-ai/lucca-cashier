@@ -13,10 +13,11 @@
     'use strict';
 
     const DB_NAME = 'lucca_cashier';
-    const DB_VERSION = 1;
+    const DB_VERSION = 2;
 
     const STORE_DEFS = [
         { name: 'settings', keyPath: 'key' },
+        { name: 'users', keyPath: 'id', indexes: [['role', 'role'], ['active', 'active']] },
         { name: 'categories', keyPath: 'id' },
         { name: 'products', keyPath: 'id' },
         { name: 'tables', keyPath: 'id' },
@@ -115,6 +116,14 @@
         const m = String(d.getMonth() + 1).padStart(2, '0');
         const day = String(d.getDate()).padStart(2, '0');
         return y + '-' + m + '-' + day;
+    }
+
+    /** هوية اللي بيعمل الحركة — بتتخزن مع الطلب والدفع والسجل. */
+    function actor() {
+        try {
+            const u = global.LuccaAuth && global.LuccaAuth.currentUser ? global.LuccaAuth.currentUser() : null;
+            return u ? { userId: u.userId, name: u.name, role: u.role } : null;
+        } catch (e) { return null; }
     }
 
     // ---------- الإعدادات ----------
@@ -252,6 +261,7 @@
                 openedAt: now.toISOString(),
                 day: dayKey(now),
                 cashier: cashierName || '',
+                openedBy: actor(),
                 subtotal: 0,
                 discount: 0,
                 total: 0,
@@ -259,7 +269,7 @@
             };
             s.orders.put(order);
             s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: id, op: 'upsert', payload: order, at: now.toISOString(), synced: 0 });
-            s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'order.open', orderId: id, detail: order.type });
+            s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'order.open', orderId: id, detail: order.type, by: actor() });
             return order;
         });
     }
@@ -359,6 +369,7 @@
             order.status = 'settled';
             order.settledAt = now.toISOString();
             order.settledDay = dayKey(now);
+            order.settledBy = actor();
             order.paymentMethod = method;
             order.totalPaid = total;
             order.change = (method === 'cash' && received != null) ? Math.max(0, Number(received) - total) : 0;
@@ -375,13 +386,14 @@
                 paidAt: now.toISOString(),
                 day: dayKey(now),
                 deviceId: deviceId,
-                seq: pseq
+                seq: pseq,
+                receivedBy: actor()
             };
             s.payments.put(payment);
 
             s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: order, at: now.toISOString(), synced: 0 });
             s.outbox.put({ id: uid('ob'), entity: 'payments', entityId: payment.id, op: 'upsert', payload: payment, at: now.toISOString(), synced: 0 });
-            s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'order.settle', orderId: orderId, detail: method + ' ' + total });
+            s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'order.settle', orderId: orderId, detail: method + ' ' + total, by: actor() });
 
             return { order: order, payment: payment, items: items };
         });
@@ -396,9 +408,10 @@
             order.status = 'void';
             order.voidedAt = now;
             order.voidReason = reason || '';
+            order.voidedBy = actor();
             s.orders.put(order);
             s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: order, at: now, synced: 0 });
-            s.audit.put({ id: uid('au'), at: now, action: 'order.void', orderId: orderId, detail: reason || '' });
+            s.audit.put({ id: uid('au'), at: now, action: 'order.void', orderId: orderId, detail: reason || '', by: actor() });
             return order;
         });
     }
@@ -476,6 +489,41 @@
             s.products.delete(id);
             s.outbox.put({ id: uid('ob'), entity: 'products', entityId: id, op: 'delete', payload: { id: id }, at: new Date().toISOString(), synced: 0 });
         });
+    }
+
+    // ---------- المستخدمون ----------
+    async function listUsers() {
+        const db = await openDb();
+        const tx = db.transaction('users', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('users').getAll());
+        return rows.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+    }
+
+    async function getUser(id) {
+        const db = await openDb();
+        const tx = db.transaction('users', 'readonly');
+        return reqToPromise(tx.objectStore('users').get(id));
+    }
+
+    async function findUserByName(name) {
+        const rows = await listUsers();
+        const n = String(name || '').trim().toLowerCase();
+        return rows.find((u) => String(u.name || '').trim().toLowerCase() === n) || null;
+    }
+
+    async function saveUser(user) {
+        return run(['users', 'outbox', 'audit'], 'readwrite', (s) => {
+            s.users.put(user);
+            s.outbox.put({ id: uid('ob'), entity: 'users', entityId: user.id, op: 'upsert', payload: user, at: new Date().toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: new Date().toISOString(), action: 'user.save', orderId: user.id, detail: user.name + ' ' + user.role + ' ' + (user.active ? 'active' : 'disabled') });
+            return user;
+        });
+    }
+
+    async function countUsers() {
+        const db = await openDb();
+        const tx = db.transaction('users', 'readonly');
+        return reqToPromise(tx.objectStore('users').count());
     }
 
     // ---------- نسخة احتياطية ----------
@@ -568,6 +616,11 @@
         getDeviceId,
         seedIfEmpty,
         listTables,
+        listUsers,
+        getUser,
+        findUserByName,
+        saveUser,
+        countUsers,
         listCategories,
         listProducts,
         saveProduct,

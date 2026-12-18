@@ -208,3 +208,16 @@ main{padding:16px;max-width:1280px;margin:0 auto}
 /* printer status */
 #printerStatus.ok{color:var(--ok);font-weight:700}
 #printerStatus.warn{color:var(--danger);font-weight:700}
+
+/* auth screen */
+.auth-screen{position:fixed;inset:0;background:var(--brand);display:flex;align-items:center;justify-content:center;padding:18px;z-index:200}
+.auth-screen[hidden]{display:none}
+.auth-card{background:var(--card);border-radius:20px;padding:22px;width:min(420px,100%);box-shadow:0 20px 50px rgba(0,0,0,.35)}
+.auth-brand{font-family:Georgia,serif;font-size:2rem;letter-spacing:6px;text-align:center;color:var(--brand)}
+.auth-sub{text-align:center;color:var(--muted);font-size:.9rem;margin-bottom:16px}
+.auth-card h2{font-size:1.05rem;margin:0 0 4px}
+.auth-card label{display:flex;flex-direction:column;gap:6px;font-weight:600;margin-top:10px}
+.auth-card input,.auth-card select{min-height:54px;border-radius:12px;border:1px solid var(--line);padding:0 14px;font-family:inherit;font-size:1.1rem}
+.auth-card .btn.pay{margin-top:16px}
+#userPill{background:rgba(14,165,233,.28)}
+.role-hide{display:none !important}

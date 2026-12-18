@@ -11,6 +11,7 @@
     'use strict';
 
     const Repo = global.LuccaDB;
+    const Auth = global.LuccaAuth;
     const METHODS = ['cash', 'card', 'transfer'];
 
     function fail(msg) { throw new Error(msg); }
@@ -69,6 +70,7 @@
         async recent(limit) { return Repo.recentOrders(limit || 50); },
 
         async openForTable(tableId) {
+            guardLogin();
             const id = validate.tableId(tableId);
             if (id == null) fail('اختار طاولة');
             const existing = await Repo.getOpenOrderForTable(id);
@@ -78,6 +80,7 @@
         },
 
         async openForType(type) {
+            guardLogin();
             const t = validate.orderType(type);
             if (t === 'dine-in') fail('الداخلي بيحتاج طاولة');
             const order = await Repo.openOrder({ tableId: null, type: t });
@@ -120,6 +123,7 @@
          * بترجع {order, items, payment} — الواجهة بتعرض الفاتورة بعد كده بس.
          */
         async settle(orderId, method, received) {
+            guardLogin();
             const m = validate.method(method);
             const order = await Repo.getOrder(orderId);
             if (!order) fail('الطلب غير موجود');
@@ -131,6 +135,7 @@
         },
 
         async void(orderId, reason) {
+            guardManager();
             const order = await Repo.getOrder(orderId);
             if (!order) fail('الطلب غير موجود');
             if (order.status === 'settled') fail('الطلب مدفوع — الإلغاء ممنوع، لازم استرداد');
@@ -138,6 +143,68 @@
         },
 
         async markPrinted(orderId) { return Repo.markPrinted(orderId); }
+    };
+
+    // ================= المستخدمون والصلاحيات =================
+    function guardLogin() {
+        if (!Auth) fail('نظام الدخول مش محمّل');
+        return Auth.requireLogin();
+    }
+    function guardManager() {
+        if (!Auth) fail('نظام الدخول مش محمّل');
+        return Auth.requireManager();
+    }
+
+    const UsersService = {
+        async list() {
+            guardManager();
+            const users = await Repo.listUsers();
+            // ممنوع نطلّع أي بصمة كود للواجهة
+            return users.map((u) => ({ id: u.id, name: u.name, role: u.role, active: u.active !== false, createdAt: u.createdAt }));
+        },
+
+        /** إنشاء مستخدم جديد. المدير بس. الكود ٤-٨ أرقام ومش بيتخزن كنص. */
+        async create({ name, pin, role }) {
+            guardManager();
+            const n = String(name || '').trim();
+            if (n.length < 2) fail('اكتب اسم صحيح (حرفين على الأقل)');
+            if (!['cashier', 'manager'].includes(role)) fail('اختار دور صحيح');
+            if (!/^\d{4,8}$/.test(String(pin || ''))) fail('الكود لازم من ٤ لـ ٨ أرقام');
+            const existing = await Repo.findUserByName(n);
+            if (existing) fail('فيه مستخدم بنفس الاسم');
+            const user = {
+                id: 'u-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+                name: n,
+                role: role,
+                active: true,
+                pin: await Auth.makePinRecord(pin),
+                createdAt: new Date().toISOString()
+            };
+            await Repo.saveUser(user);
+            return { id: user.id, name: user.name, role: user.role, active: true };
+        },
+
+        async setActive(id, active) {
+            const me = guardManager();
+            if (id === me.userId && active === false) fail('مش ممكن توقف حسابك انت');
+            const users = await Repo.listUsers();
+            const u = users.find((x) => x.id === id);
+            if (!u) fail('المستخدم غير موجود');
+            u.active = Boolean(active);
+            await Repo.saveUser(u);
+            return { id: u.id, name: u.name, role: u.role, active: u.active };
+        },
+
+        async resetPin(id, pin) {
+            guardManager();
+            if (!/^\d{4,8}$/.test(String(pin || ''))) fail('الكود لازم من ٤ لـ ٨ أرقام');
+            const users = await Repo.listUsers();
+            const u = users.find((x) => x.id === id);
+            if (!u) fail('المستخدم غير موجود');
+            u.pin = await Auth.makePinRecord(pin);
+            await Repo.saveUser(u);
+            return true;
+        }
     };
 
     // ================= المنيو =================
@@ -150,6 +217,7 @@
          * اسم مش فاضي، سعر رقم موجب، قسم موجود.
          */
         async save(input) {
+            guardManager();
             const name = String(input && input.name || '').trim();
             if (name.length < 2) fail('اسم الصنف قصير جداً');
             if (name.length > 60) fail('اسم الصنف طويل جداً');
@@ -175,6 +243,7 @@
         },
 
         async setActive(id, active) {
+            guardManager();
             const products = await Repo.listProducts();
             const p = products.find((x) => x.id === id);
             if (!p) fail('الصنف غير موجود');
@@ -183,6 +252,7 @@
         },
 
         async remove(id) {
+            guardManager();
             const products = await Repo.listProducts();
             if (!products.some((x) => x.id === id)) fail('الصنف غير موجود');
             return Repo.deleteProduct(id);
@@ -192,6 +262,7 @@
     // ================= التقارير =================
     const ReportService = {
         async today() {
+            guardManager();
             const r = await Repo.dayReport();
             // تحقق ذاتي: مجموع المدفوعات لازم يساوي الإجمالي المعروض
             const sum = (r.payments || []).reduce((s, p) => s + (p.amount || 0), 0);
@@ -212,8 +283,9 @@
 
     // ================= النسخ الاحتياطي =================
     const BackupService = {
-        async exportAll() { return Repo.exportAll(); },
+        async exportAll() { guardManager(); return Repo.exportAll(); },
         async restore(payload) {
+            guardManager();
             if (!payload || payload.app !== 'lucca-cashier') fail('الملف مش نسخة احتياطية من لوكا كاشير');
             return Repo.importAll(payload, { replace: false });
         },
@@ -224,7 +296,7 @@
     // ================= الإعدادات =================
     const SettingsService = {
         async get(key, fallback) { return Repo.getSetting(key, fallback); },
-        async set(key, value) { return Repo.setSetting(key, value); },
+        async set(key, value) { guardManager(); return Repo.setSetting(key, value); },
         async deviceId() { return Repo.getDeviceId(); }
     };
 
@@ -232,6 +304,7 @@
         validate,
         tables: TablesService,
         menu: MenuService,
+        users: UsersService,
         order: OrderService,
         report: ReportService,
         backup: BackupService,

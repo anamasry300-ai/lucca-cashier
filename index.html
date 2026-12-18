@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.1.2">
+<link rel="stylesheet" href="app.css?v=1.2.0">
 </head>
 <body>
 
@@ -18,11 +18,14 @@
         <div class="sub">كاشير</div>
     </div>
     <div class="topbar-actions">
+        <span class="pill" id="userPill" title="المستخدم الحالي">—</span>
         <span class="pill" id="netPill" title="حالة الاتصال">متصل</span>
         <span class="pill" id="syncPill" title="طلبات في انتظار المزامنة">0 للمزامنة</span>
         <button class="btn ghost" id="btnMenu" type="button">🍽️ المنيو</button>
         <button class="btn ghost" id="btnReport" type="button">📊 تقرير اليوم</button>
+        <button class="btn ghost" id="btnUsers" type="button">👤 المستخدمين</button>
         <button class="btn ghost" id="btnSettings" type="button">⚙️ إعدادات</button>
+        <button class="btn ghost" id="btnLogout" type="button">🚪 خروج</button>
     </div>
 </header>
 
@@ -105,6 +108,34 @@
     <div id="menuList" class="menu-admin-list"></div>
 </section>
 
+<!-- ============ المستخدمين ============ -->
+<section id="screen-users" class="screen">
+    <div class="section-head">
+        <button class="btn ghost" id="btnUsersBack" type="button">← رجوع</button>
+        <h1>المستخدمين</h1>
+    </div>
+    <div class="card">
+        <h2>إضافة مستخدم</h2>
+        <label>الاسم
+            <input type="text" id="newUserName" placeholder="مثال: محمد">
+        </label>
+        <label>كود الدخول (٤–٨ أرقام)
+            <input type="password" id="newUserPin" inputmode="numeric" placeholder="••••">
+        </label>
+        <label>الدور
+            <select id="newUserRole">
+                <option value="cashier">كاشير — يفتح ويبيع بس</option>
+                <option value="manager">مدير — كل حاجة</option>
+            </select>
+        </label>
+        <div class="row-actions">
+            <button class="btn" id="btnCreateUser" type="button">➕ إضافة</button>
+        </div>
+        <p class="muted">الكود بيتخزن مشفّر — محدش يقدر يقرأه، لا في الشاشة ولا في النسخة الاحتياطية.</p>
+    </div>
+    <div id="usersList" class="menu-admin-list"></div>
+</section>
+
 <!-- ============ الإعدادات ============ -->
 <section id="screen-settings" class="screen">
     <div class="section-head">
@@ -137,6 +168,19 @@
             </div>
             <p class="muted" id="printerStatus">الطابعة: غير متوصلة</p>
             <p class="muted">الطباعة الحرارية مباشرة على الطابعة (ESC/POS). لو الطابعة مش متوصلة، الفاتورة بتتسجل عادي ويمكن طبعها بعدين من التقرير.</p>
+        </div>
+
+        <div class="card">
+            <h2>القفل التلقائي</h2>
+            <label>يقفل الشاشة بعد خمول
+                <select id="idleMinutes">
+                    <option value="5">٥ دقائق</option>
+                    <option value="15">١٥ دقيقة</option>
+                    <option value="30">٣٠ دقيقة</option>
+                    <option value="60">ساعة</option>
+                </select>
+            </label>
+            <p class="muted">القفل بيطلب الكود تاني — عشان محدش يبيع على حساب حد وهو مش موجود.</p>
         </div>
 
         <div class="card">
@@ -226,12 +270,48 @@
     </div>
 </div>
 
+<!-- ============ شاشة الدخول / أول تشغيل ============ -->
+<div id="authScreen" class="auth-screen" hidden>
+    <div class="auth-card">
+        <div class="auth-brand">LUCCA</div>
+        <div class="auth-sub">كاشير</div>
+
+        <div id="authSetup" hidden>
+            <h2>أول تشغيل — إنشاء حساب المدير</h2>
+            <p class="muted">الحساب ده بيدير المنيو والأسعار والتقارير والمستخدمين.</p>
+            <label>اسم المدير
+                <input type="text" id="setupName" placeholder="اسمك">
+            </label>
+            <label>كود الدخول (٤–٨ أرقام)
+                <input type="password" id="setupPin" inputmode="numeric" placeholder="••••">
+            </label>
+            <label>تأكيد الكود
+                <input type="password" id="setupPin2" inputmode="numeric" placeholder="••••">
+            </label>
+            <button class="btn pay" id="btnSetup" type="button">إنشاء الحساب وابدأ</button>
+        </div>
+
+        <div id="authLogin" hidden>
+            <h2 id="authLoginTitle">تسجيل الدخول</h2>
+            <label>الاسم
+                <input type="text" id="loginName" autocomplete="username" placeholder="اسمك">
+            </label>
+            <label>الكود
+                <input type="password" id="loginPin" inputmode="numeric" autocomplete="current-password" placeholder="••••">
+            </label>
+            <button class="btn pay" id="btnLogin" type="button">دخول</button>
+            <p class="muted" id="authHint"></p>
+        </div>
+    </div>
+</div>
+
 <div id="toast" class="toast" hidden></div>
 
-<script src="menu.js?v=1.1.2"></script>
-<script src="db.js?v=1.1.2"></script>
-<script src="services.js?v=1.1.2"></script>
-<script src="printer.js?v=1.1.2"></script>
-<script src="app.js?v=1.1.2"></script>
+<script src="menu.js?v=1.2.0"></script>
+<script src="db.js?v=1.2.0"></script>
+<script src="auth.js?v=1.2.0"></script>
+<script src="services.js?v=1.2.0"></script>
+<script src="printer.js?v=1.2.0"></script>
+<script src="app.js?v=1.2.0"></script>
 </body>
 </html>
