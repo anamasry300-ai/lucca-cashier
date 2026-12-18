@@ -1109,6 +1109,7 @@
         $('#btnBatman').onclick = () => openBatmanDrawer();
         $('#batmanFab').onclick = () => openBatmanDrawer();
         $('#batmanClose').onclick = () => closeBatmanDrawer();
+        $('#batmanMic').onclick = toggleMic;
         document.addEventListener('keydown', (e) => {
             if (e.altKey && (e.key === 'b' || e.key === 'B')) { e.preventDefault(); toggleBatmanDrawer(); }
             if (e.key === 'Escape' && !$('#batmanDrawer').hidden) closeBatmanDrawer();
@@ -1280,6 +1281,71 @@
 
     function toggleBatmanDrawer() {
         if ($('#batmanDrawer').hidden) openBatmanDrawer(); else closeBatmanDrawer();
+    }
+
+
+    // ================= التسجيل الصوتي (باتمان) =================
+    const VOICE_MAX_MS = 60000;
+    let recorder = null;
+    let recChunks = [];
+    let recTimer = null;
+
+    async function voiceUrl() {
+        const saved = await S.settings.get('voiceUrl', '');
+        return saved || 'https://lucca-voice.lucca.workers.dev/voice';
+    }
+
+    async function toggleMic() {
+        const btn = $('#batmanMic');
+        if (recorder && recorder.state === 'recording') {
+            recorder.stop();
+            return;
+        }
+        if (!navigator.mediaDevices || !window.MediaRecorder) {
+            toast('المتصفح ده مش بيدعم التسجيل', 'error');
+            return;
+        }
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            recChunks = [];
+            recorder = new MediaRecorder(stream);
+            recorder.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
+            recorder.onstop = async () => {
+                clearTimeout(recTimer);
+                btn.classList.remove('recording');
+                btn.textContent = '🎤';
+                stream.getTracks().forEach((t) => t.stop());
+                const blob = new Blob(recChunks, { type: recChunks[0] ? recChunks[0].type : 'audio/webm' });
+                if (blob.size > 8 * 1024 * 1024) { toast('التسجيل كبير — خليه أقصر', 'error'); return; }
+                await sendVoice(blob);
+            };
+            recorder.start();
+            btn.classList.add('recording');
+            btn.textContent = '⏹';
+            toast('بسجل… اضغط تاني عشان توقف (أقصى ٦٠ ثانية)', 'ok');
+            recTimer = setTimeout(() => { if (recorder && recorder.state === 'recording') recorder.stop(); }, VOICE_MAX_MS);
+        } catch (e) {
+            toast('محتاج إذن المايك من المتصفح', 'error');
+        }
+    }
+
+    async function sendVoice(blob) {
+        const btn = $('#batmanMic');
+        btn.disabled = true;
+        try {
+            const url = await voiceUrl();
+            const res = await fetch(url, { method: 'POST', headers: { 'content-type': blob.type || 'audio/webm' }, body: blob });
+            if (!res.ok) throw new Error('server ' + res.status);
+            const data = await res.json();
+            const text = (data && data.text || '').trim();
+            if (!text) { toast('مسمعتش كلام واضح — جرّب تاني', 'error'); return; }
+            $('#batmanQ').value = text;
+            await askBatman();
+        } catch (e) {
+            toast('مفيش نت أو خدمة الصوت مش جاهزة — اكتب أو جرّب تاني', 'error');
+        } finally {
+            btn.disabled = false;
+        }
     }
 
     // ================= بطاقة تأكيد الأوردر بالكلام =================
