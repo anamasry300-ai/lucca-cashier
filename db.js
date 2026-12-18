@@ -345,7 +345,16 @@
         return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
             const order = await reqToPromise(s.orders.get(orderId));
             if (!order) throw new Error('الطلب غير موجود');
-            order.discount = Math.max(0, Number(amount) || 0);
+            const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
+            const subtotal = items.reduce((a, it) => a + (Number(it.price) || 0) * (Number(it.qty) || 0), 0);
+            const paid = Number(order.paidTotal) || 0;
+            const wanted = Math.max(0, Number(amount) || 0);
+            // ممنوع الخصم ينزّل الإجمالي تحت المدفوع — الفرق بيتسجل استرداد مش خصم
+            const maxDiscount = Math.max(0, Math.round((subtotal - paid) * 100) / 100);
+            if (wanted > maxDiscount + 0.001) {
+                throw new Error('الخصم أكبر من المسموح — المدفوع ' + paid + ' ج.م، أقصى خصم ' + maxDiscount + ' ج.م. اعمل استرداد للفرق.');
+            }
+            order.discount = wanted;
             s.orders.put(order);
             const updated = await recalcOrder(s, orderId);
             s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: new Date().toISOString(), synced: 0 });
@@ -380,11 +389,12 @@
             const remaining = Math.max(0, Math.round((total - paidBefore) * 100) / 100);
             if (remaining <= 0) throw new Error('الطلب مسدد بالكامل');
 
-            const tendered = Math.round((Number(amount == null ? remaining : amount) || 0) * 100) / 100;
-            if (!(tendered > 0)) throw new Error('المبلغ لازم يكون أكبر من صفر');
-
-            const applied = Math.min(tendered, remaining);
-            const change = Math.round((tendered - applied) * 100) / 100;
+            const wanted = Math.round((Number(amount == null ? remaining : amount) || 0) * 100) / 100;
+            if (!(wanted > 0)) throw new Error('المبلغ لازم يكون أكبر من صفر');
+            // الكاش: اللي اتحصّل فعلاً هو "المستلم" — والباقي = المستلم − المطلوب
+            const receivedNum = (received != null && received !== '') ? Math.round(Number(received) * 100) / 100 : null;
+            const applied = Math.min(wanted, remaining);
+            const change = receivedNum != null ? Math.max(0, Math.round((receivedNum - applied) * 100) / 100) : 0;
             const now = new Date();
             const settledNow = Math.round((paidBefore + applied) * 100) / 100 >= total - 0.001;
 
@@ -398,8 +408,8 @@
                 orderNumber: order.orderNumber,
                 method: method,
                 amount: applied,
-                tendered: tendered,
-                received: received != null ? Number(received) : tendered,
+                tendered: receivedNum != null ? receivedNum : applied,
+                received: receivedNum != null ? receivedNum : applied,
                 change: change,
                 paidAt: now.toISOString(),
                 day: dayKey(now),
@@ -605,7 +615,16 @@
         return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
             const order = await reqToPromise(s.orders.get(orderId));
             if (!order) throw new Error('الطلب غير موجود');
-            order.discount = Math.max(0, Number(amount) || 0);
+            const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
+            const subtotal = items.reduce((a, it) => a + (Number(it.price) || 0) * (Number(it.qty) || 0), 0);
+            const paid = Number(order.paidTotal) || 0;
+            const wanted = Math.max(0, Number(amount) || 0);
+            // ممنوع الخصم ينزّل الإجمالي تحت المدفوع — الفرق بيتسجل استرداد مش خصم
+            const maxDiscount = Math.max(0, Math.round((subtotal - paid) * 100) / 100);
+            if (wanted > maxDiscount + 0.001) {
+                throw new Error('الخصم أكبر من المسموح — المدفوع ' + paid + ' ج.م، أقصى خصم ' + maxDiscount + ' ج.م. اعمل استرداد للفرق.');
+            }
+            order.discount = wanted;
             s.orders.put(order);
             const updated = await recalcOrder(s, orderId);
             s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: new Date().toISOString(), synced: 0 });
@@ -904,15 +923,13 @@
 
 
     // ---------- منع احتساب الدفعة مرتين (جهازين أوفلاين) ----------
+    /** نفس الدفعة بالظبط (نفس المعرّف الفريد deviceId-seq) — مش مطابقة بالمبلغ. */
     async function hasEquivalentPayment(p) {
-        if (!p || !p.orderId) return false;
+        if (!p || !p.id) return false;
         const db = await openDb();
         const tx = db.transaction('payments', 'readonly');
-        const rows = await reqToPromise(tx.objectStore('payments').index('orderId').getAll(p.orderId));
-        return rows.some((r) => r.id !== p.id && r.type !== 'refund' && p.type !== 'refund'
-            && Math.abs((Number(r.amount) || 0) - (Number(p.amount) || 0)) < 0.005
-            && r.method === p.method
-            && String(r.day || '') === String(p.day || ''));
+        const found = await reqToPromise(tx.objectStore('payments').get(p.id));
+        return Boolean(found);
     }
 
     /** أي فاتورة عليها دفعات أكتر من اللازم (مجموعها أكبر من إجماليها). */
@@ -936,7 +953,8 @@
             const sum = rows.reduce((a, p) => a + (Number(p.amount) || 0), 0);
             const o = byId[orderId];
             const total = o ? Number(o.total) || 0 : 0;
-            if (sum > total + 0.01) {
+            const devices = new Set(rows.map((r) => r.deviceId));
+            if (sum > total + 0.01 || (devices.size > 1 && rows.length > 1)) {
                 out.push({
                     orderId: orderId,
                     orderNumber: o ? o.orderNumber : orderId,
@@ -944,7 +962,8 @@
                     paidSum: Math.round(sum * 100) / 100,
                     excess: Math.round((sum - total) * 100) / 100,
                     payments: rows.length,
-                    deviceCount: new Set(rows.map((r) => r.deviceId)).size
+                    deviceCount: devices.size,
+                    multiDevice: devices.size > 1
                 });
             }
         });
@@ -952,6 +971,20 @@
     }
 
     /** دمج أوردر مكرر على نفس الطاولة: البنود تتنقل للأقدم والأحدث يتعلّم مدموج. */
+    /** إعادة حساب إجمالي أوردر من بنوده (مصدر الحقيقة البنود مش رقم محفوظ). */
+    async function recalcTotalsFromItems(s, orderId) {
+        const order = await reqToPromise(s.orders.get(orderId));
+        if (!order) return null;
+        const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
+        const subtotal = Math.round(items.reduce((a, it) => a + (Number(it.price) || 0) * (Number(it.qty) || 0), 0) * 100) / 100;
+        const discount = Number(order.discount) || 0;
+        order.subtotal = subtotal;
+        order.total = Math.max(0, Math.round((subtotal - discount) * 100) / 100);
+        order.itemCount = items.length;
+        s.orders.put(order);
+        return order;
+    }
+
     async function mergeOrders(keepId, dropId) {
         return run(['orders', 'order_items', 'outbox', 'audit'], 'readwrite', async (s) => {
             if (keepId === dropId) return null;
@@ -971,9 +1004,10 @@
             drop.mergedAt = now;
             s.orders.put(drop);
             s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: dropId, op: 'upsert', payload: drop, at: now, synced: 0 });
-            s.audit.put({ id: uid('au'), at: now, action: 'order.merge', orderId: keepId, detail: 'من ' + dropId, by: actor() });
-            await recalcOrder(s, keepId);
-            return { keepId: keepId, dropId: dropId, moved: items.length };
+            s.audit.put({ id: uid('au'), at: now, action: 'order.merge', orderId: keepId, detail: 'من ' + dropId + ' — ' + items.length + ' بند', by: actor() });
+            const keepAfter = await recalcTotalsFromItems(s, keepId);
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: keepId, op: 'upsert', payload: keepAfter, at: now, synced: 0 });
+            return { keepId: keepId, dropId: dropId, moved: items.length, total: keepAfter.total };
         });
     }
 

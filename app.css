@@ -490,3 +490,16 @@ body.bm-open .bm-fab{display:none;}
   .more-btn{width:40px;height:40px;min-width:40px;padding:0;align-items:center;justify-content:center;}
   .pay-actions{margin-top:18px;}
 }
+
+/* ================= تاب الكوست ================= */
+.cost-settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;align-items:end;margin:10px 0;}
+.cost-field{display:flex;flex-direction:column;gap:6px;font-size:.82rem;color:var(--muted);}
+.cost-field input[type="number"]{min-height:42px;border:1px solid var(--line);border-radius:10px;padding:0 10px;font-size:.95rem;}
+.cost-field input[type="checkbox"]{width:22px;height:22px;}
+.recipe-line{display:grid;grid-template-columns:1.4fr .7fr .6fr .7fr auto;gap:8px;align-items:center;}
+.recipe-line input,.recipe-line select{min-height:40px;border:1px solid var(--line);border-radius:10px;padding:0 8px;}
+.warn-row{background:#fff7ed;border-radius:12px;}
+.ok-line{color:#166534;font-size:.82rem;}
+@media (max-width:640px){
+  .recipe-line{grid-template-columns:1fr 1fr;gap:6px;}
+}

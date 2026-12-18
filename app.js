@@ -897,13 +897,23 @@
     window.__luccaBooted = false;
     setTimeout(() => {
         if (window.__luccaBooted) return;
+        // لو شاشة الدخول ظاهرة، التطبيق شغال — مفيش داعي للتحذير
+        const authEl = document.getElementById('authScreen');
+        if (authEl && !authEl.hidden) return;
         const box = document.createElement('div');
         box.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#0F172A;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;font-family:inherit';
-        box.innerHTML = '<div style="font-size:1.2rem;font-weight:800">البرنامج ما فتحش صح</div><div style="opacity:.8;max-width:420px;line-height:1.7">غالباً بيانات المتصفح محتاجة تصفير. اضغط الزر تحت — بيانات الأوردرات المحفوظة على السيرفر مش هتتأثر.</div>';
+        box.innerHTML = '<div style="font-size:1.2rem;font-weight:800">البرنامج ما فتحش صح</div><div style="opacity:.8;max-width:420px;line-height:1.7">جرّب إعادة التحميل الأول. لو المشكلة فضلت، ممكن تصفّر بيانات المتصفح — بيانات الأوردرات المحفوظة على السيرفر مش هتتأثر.</div>';
+        const reload = document.createElement('button');
+        reload.textContent = '🔄 إعادة تحميل';
+        reload.style.cssText = 'padding:14px 22px;border-radius:14px;border:0;background:#1D4ED8;color:#fff;font-size:1rem;font-weight:800;cursor:pointer';
+        reload.onclick = () => location.reload();
+        box.appendChild(reload);
         const b = document.createElement('button');
-        b.textContent = '🔄 تصفير بيانات المتصفح وإعادة الفتح';
-        b.style.cssText = 'padding:14px 22px;border-radius:14px;border:0;background:#1D4ED8;color:#fff;font-size:1rem;font-weight:800;cursor:pointer';
+        b.textContent = '🗑️ تصفير بيانات المتصفح';
+        b.style.cssText = 'padding:10px 16px;border-radius:12px;border:1px solid rgba(255,255,255,.3);background:transparent;color:#fff;font-size:.85rem;cursor:pointer';
         b.onclick = async () => {
+            if (!confirm('متأكد؟ ده بيمسح بيانات المتصفح المحلية بس (مش بيانات السيرفر).')) return;
+            if (!confirm('تأكيد أخير: امسح بيانات المتصفح وأعد الفتح؟')) return;
             try {
                 indexedDB.deleteDatabase('lucca_cashier');
                 localStorage.clear();

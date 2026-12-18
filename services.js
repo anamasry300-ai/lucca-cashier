@@ -360,6 +360,34 @@
     // ================= المخزون والمشتريات والكوست =================
     const UNITS = ['كجم', 'جم', 'لتر', 'مل', 'حبة', 'علبة', 'كيس'];
 
+
+    // ================= تحويل الوحدات والتكلفة =================
+    const UNIT_FAMILY = { 'كجم': 'mass', 'جم': 'mass', 'لتر': 'vol', 'مل': 'vol' };
+    const TO_BASE = { 'كجم': 1000, 'جم': 1, 'لتر': 1000, 'مل': 1 };
+
+    /** كمية بالوحدة الصغيرة (جم/مل) بتتحول لوحدة الخامة (كجم/لتر). */
+    function convertQty(qty, fromUnit, toUnit) {
+        const n = Number(qty) || 0;
+        if (!fromUnit || !toUnit || fromUnit === toUnit) return n;
+        const f = UNIT_FAMILY[fromUnit];
+        const t = UNIT_FAMILY[toUnit];
+        if (f && t && f === t) {
+            return (n * TO_BASE[fromUnit]) / TO_BASE[toUnit];
+        }
+        return n; // وحدات مختلفة (حبة/علبة) — بتتاخد زي ما هي
+    }
+
+    const COST_DEFAULTS = { targetMarginPct: 35, taxIncluded: false, taxRate: 14 };
+
+    async function costSettings() {
+        const out = Object.assign({}, COST_DEFAULTS);
+        for (const k of Object.keys(COST_DEFAULTS)) {
+            const v = await Repo.getSetting('cost.' + k, null);
+            if (v != null) out[k] = v;
+        }
+        return out;
+    }
+
     const InventoryService = {
         units: UNITS,
 
@@ -452,34 +480,81 @@
         /** جدول الكوست لكل الأصناف: التكلفة، السعر، هامش الربح، ونسبة الكوست. */
         async productCosts() {
             guardManager();
-            const [products, recipes, ingredients] = await Promise.all([Repo.listProducts(), Repo.listRecipes(), Repo.listIngredients()]);
+            const [products, recipes, ingredients, cfg] = await Promise.all([Repo.listProducts(), Repo.listRecipes(), Repo.listIngredients(), costSettings()]);
             const byId = {};
             ingredients.forEach((i) => { byId[i.id] = i; });
+            const taxDivisor = 1 + (Number(cfg.taxRate) || 0) / 100;
             return products.map((p) => {
                 const recipe = recipes.find((r) => r.productId === p.id);
                 let cost = 0;
+                let wastePct = 0;
                 if (recipe) {
                     (recipe.lines || []).forEach((l) => {
                         const ing = byId[l.ingredientId];
-                        if (ing) cost += Number(l.qty) * Number(ing.cost || 0);
+                        if (!ing) return;
+                        // الكمية متخزنة أصلاً بوحدة الخامة (التحويل بيحصل وقت الحفظ)
+                        const qty = Number(l.qty) || 0;
+                        const waste = Math.max(0, Number(l.waste) || 0);
+                        cost += qty * Number(ing.cost || 0) * (1 + waste / 100);
+                        wastePct += waste;
                     });
                 }
                 const hasRecipe = Boolean(recipe && (recipe.lines || []).length);
-                const margin = p.price > 0 ? ((p.price - cost) / p.price) * 100 : 0;
+                // الصافي بعد الضريبة (لو الأسعار شاملة)
+                const net = cfg.taxIncluded ? p.price / taxDivisor : p.price;
+                const margin = net > 0 ? ((net - cost) / net) * 100 : 0;
+                const costPct = net > 0 ? (cost / net) * 100 : 0;
+                const target = Number(cfg.targetMarginPct) || 35;
+                // السعر اللي يوصّل نسبة الكوست للمستهدف (قبل الضريبة)
+                const suggestedNet = target < 100 ? cost / (target / 100) : 0;
+                const suggested = cfg.taxIncluded ? suggestedNet * taxDivisor : suggestedNet;
                 return {
-                    id: p.id, name: p.name, price: p.price,
+                    id: p.id, name: p.name, categoryId: p.categoryId,
+                    price: p.price,
+                    netPrice: Math.round(net * 100) / 100,
                     cost: Math.round(cost * 100) / 100,
                     hasRecipe: hasRecipe,
+                    wastePct: Math.round(wastePct * 10) / 10,
                     marginPct: Math.round(margin * 10) / 10,
-                    costPct: p.price > 0 ? Math.round((cost / p.price) * 1000) / 10 : 0
+                    costPct: Math.round(costPct * 10) / 10,
+                    targetPct: target,
+                    suggested: Math.round(suggested * 100) / 100,
+                    aboveTarget: hasRecipe && costPct > target,
+                    losing: hasRecipe && cost > net
                 };
             });
         },
 
+        async settings() { return costSettings(); },
+
+        async saveSettings(input) {
+            guardManager();
+            const target = validate.money(input && input.targetMarginPct != null ? input.targetMarginPct : 35, 'المستهدف');
+            if (!(target > 0 && target < 100)) fail('المستهدف لازم يكون بين ١ و ١٠٠');
+            const rate = validate.money(input && input.taxRate != null ? input.taxRate : 14, 'نسبة الضريبة');
+            if (!(rate >= 0 && rate < 100)) fail('نسبة الضريبة غير صالحة');
+            await Repo.setSetting('cost.targetMarginPct', target);
+            await Repo.setSetting('cost.taxRate', rate);
+            await Repo.setSetting('cost.taxIncluded', Boolean(input && input.taxIncluded));
+            return costSettings();
+        },
+
+        convertQty: convertQty,
+
         async setRecipe(productId, lines) {
             guardManager();
+            const ings = await Repo.listIngredients();
+            const byId = {};
+            ings.forEach((i) => { byId[i.id] = i; });
             const clean = (lines || []).filter((l) => l && l.ingredientId && Number(l.qty) > 0)
-                .map((l) => ({ ingredientId: l.ingredientId, qty: validate.money(l.qty, 'الكمية') }));
+                .map((l) => {
+                    const ing = byId[l.ingredientId];
+                    const unit = l.unit || (ing ? ing.unit : 'كجم');
+                    const waste = Math.max(0, Math.min(90, Number(l.waste) || 0));
+                    // بنخزّن الكمية بوحدة الخامة نفسها عشان الحساب يبقى واحد دايماً
+                    const qtyInIngredient = convertQty(validate.money(l.qty, 'الكمية'), unit, ing ? ing.unit : unit);
+                    return { ingredientId: l.ingredientId, qty: Math.round(qtyInIngredient * 100000) / 100000, unit: ing ? ing.unit : unit, inputQty: validate.money(l.qty, 'الكمية'), inputUnit: unit, waste: waste };
+                });
             return Repo.saveRecipe({ productId: productId, lines: clean, updatedAt: new Date().toISOString() });
         },
 

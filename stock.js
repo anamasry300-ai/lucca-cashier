@@ -266,25 +266,127 @@
     }
 
     // ================= الكوست =================
+    let costFilter = 'all';
+
     async function renderCosts(root) {
         const rows = await S.cost.productCosts();
         const ingredients = await S.inventory.list();
-        const card = el('div', 'list-card');
-        card.appendChild(el('h2', null, 'تكلفة الأصناف وهامش الربح'));
+        const cfg = await S.cost.settings();
 
+        // ---------- إعدادات التكلفة ----------
+        const setCard = el('div', 'list-card');
+        setCard.appendChild(el('h2', null, 'إعدادات حساب التكلفة'));
+
+        const setRow = el('div', 'cost-settings');
+        const targetIn = document.createElement('input');
+        targetIn.type = 'number'; targetIn.min = '1'; targetIn.max = '99'; targetIn.step = '1';
+        targetIn.value = cfg.targetMarginPct;
+        const taxIn = document.createElement('input');
+        taxIn.type = 'number'; taxIn.min = '0'; taxIn.max = '99'; taxIn.step = '0.5';
+        taxIn.value = cfg.taxRate;
+        const incBox = document.createElement('input');
+        incBox.type = 'checkbox';
+        incBox.checked = Boolean(cfg.taxIncluded);
+
+        const mk = (label, input) => {
+            const w = el('label', 'cost-field');
+            w.appendChild(el('span', null, label));
+            w.appendChild(input);
+            return w;
+        };
+        setRow.appendChild(mk('مستهدف نسبة الكوست %', targetIn));
+        setRow.appendChild(mk('نسبة الضريبة %', taxIn));
+        const chkWrap = el('label', 'cost-field');
+        chkWrap.appendChild(el('span', null, 'الأسعار شاملة الضريبة'));
+        chkWrap.appendChild(incBox);
+        setRow.appendChild(chkWrap);
+
+        const saveCfg = el('button', 'btn small', 'حفظ الإعدادات');
+        saveCfg.type = 'button';
+        saveCfg.onclick = async () => {
+            try {
+                await S.cost.saveSettings({ targetMarginPct: targetIn.value, taxRate: taxIn.value, taxIncluded: incBox.checked });
+                toast('تم حفظ إعدادات التكلفة ✓', 'ok');
+                renderStock(root);
+            } catch (e) { toast(e.message || 'تعذر الحفظ', 'error'); }
+        };
+        setRow.appendChild(saveCfg);
+        setCard.appendChild(setRow);
+        setCard.appendChild(el('p', 'muted', cfg.taxIncluded
+            ? 'الضريبة محسوبة: الصافي = السعر ÷ (1 + ' + cfg.taxRate + '%)'
+            : 'الأسعار من غير ضريبة — الصافي = السعر زي ما هو'));
+        root.appendChild(setCard);
+
+        // ---------- الفلاتر ----------
         const withRecipe = rows.filter((r) => r.hasRecipe);
-        const avgCost = withRecipe.length ? (withRecipe.reduce((s, r) => s + r.costPct, 0) / withRecipe.length) : 0;
-        const summary = el('p', 'muted', withRecipe.length
-            ? ('متوسط نسبة الكوست للأصناف المحددة: ' + avgCost.toFixed(1) + '% — المستهدف عادة ٢٨–٣٥% للكافيه.')
-            : 'لسه مفيش مكوّنات محددة لأي صنف. اختار صنف واضبط مكوّناته عشان نحسب التكلفة والهامش.');
-        card.appendChild(summary);
+        const above = withRecipe.filter((r) => r.aboveTarget);
+        const losing = withRecipe.filter((r) => r.losing);
+        const avgCost = withRecipe.length ? (withRecipe.reduce((s2, r) => s2 + r.costPct, 0) / withRecipe.length) : 0;
 
-        rows.sort((a, b) => (b.price - b.cost) - (a.price - a.cost));
-        rows.forEach((r) => {
-            const row = el('div', 'list-row');
+        const card = el('div', 'list-card');
+        card.appendChild(el('h2', null, 'تكلفة الأصناف والهامش'));
+        card.appendChild(el('p', 'muted', withRecipe.length
+            ? ('متوسط نسبة الكوست: ' + avgCost.toFixed(1) + '% · المستهدف ' + cfg.targetMarginPct + '% · فوق المستهدف: ' + above.length + ' · خسرانة: ' + losing.length)
+            : 'لسه مفيش مكوّنات محددة لأي صنف. اختار صنف واضبط مكوّناته عشان نحسب التكلفة والهامش.'));
+
+        const tabs = el('div', 'cat-tabs');
+        [['all', 'الكل'], ['above', 'فوق المستهدف (' + above.length + ')'], ['losing', 'خسرانة (' + losing.length + ')'], ['cat', 'متوسط الأقسام']].forEach(([id, label]) => {
+            const b = el('button', 'cat-tab' + (costFilter === id ? ' active' : ''), label);
+            b.type = 'button';
+            b.onclick = () => { costFilter = id; renderStock(root); };
+            tabs.appendChild(b);
+        });
+        card.appendChild(tabs);
+
+        if (costFilter === 'cat') {
+            const cats = await S.menu.categories();
+            const catName = {};
+            cats.forEach((c) => { catName[c.id] = c.icon + ' ' + c.title; });
+            const groups = {};
+            withRecipe.forEach((r) => {
+                const k = r.categoryId || 'other';
+                groups[k] = groups[k] || { sum: 0, n: 0, above: 0 };
+                groups[k].sum += r.costPct;
+                groups[k].n += 1;
+                if (r.aboveTarget) groups[k].above += 1;
+            });
+            Object.keys(groups).sort().forEach((k) => {
+                const g = groups[k];
+                const row = el('div', 'list-row');
+                row.appendChild(el('div', null, catName[k] || k));
+                row.appendChild(el('div', 'muted', 'متوسط ' + (g.sum / g.n).toFixed(1) + '% · ' + g.n + ' صنف · ' + g.above + ' فوق المستهدف'));
+                card.appendChild(row);
+            });
+            root.appendChild(card);
+            return;
+        }
+
+        let list = rows;
+        if (costFilter === 'above') list = above;
+        else if (costFilter === 'losing') list = losing;
+        list = list.slice().sort((a, b) => {
+            if (a.hasRecipe !== b.hasRecipe) return a.hasRecipe ? -1 : 1;
+            return b.costPct - a.costPct;
+        });
+
+        list.forEach((r) => {
+            const row = el('div', 'list-row' + (r.aboveTarget ? ' warn-row' : ''));
             const left = el('div');
             left.appendChild(el('div', null, r.name + (r.hasRecipe ? '' : ' — بدون مكوّنات')));
-            left.appendChild(el('div', 'muted', 'سعر ' + money(r.price) + ' · تكلفة ' + money(r.cost) + (r.hasRecipe ? (' · هامش ' + r.marginPct + '% · كوست ' + r.costPct + '%') : '')));
+            if (r.hasRecipe) {
+                const parts = ['سعر ' + money(r.price)];
+                if (r.netPrice !== r.price) parts.push('صافي ' + money(r.netPrice));
+                parts.push('تكلفة ' + money(r.cost));
+                parts.push('كوست ' + r.costPct + '%');
+                parts.push('هامش ' + r.marginPct + '%');
+                if (r.wastePct) parts.push('فاقد ' + r.wastePct + '%');
+                left.appendChild(el('div', 'muted', parts.join(' · ')));
+                const diff = Math.round((r.suggested - r.price) * 100) / 100;
+                left.appendChild(el('div', diff > 0 ? 'danger' : 'ok-line',
+                    diff > 0 ? ('السعر المقترح للمستهدف: ' + money(r.suggested) + ' (+' + money(diff) + ')') : 'السعر الحالي بيحقق المستهدف ✓'));
+            } else {
+                left.appendChild(el('div', 'muted', 'سعر ' + money(r.price) + ' — مفيش مكوّنات'));
+            }
             row.appendChild(left);
             const btn = el('button', 'btn small ghost', '🧮 المكوّنات');
             btn.type = 'button';
@@ -308,22 +410,49 @@
 
         function addLine(line) {
             const row = el('div');
-            row.style.cssText = 'display:grid;grid-template-columns:1.4fr .7fr auto;gap:8px;align-items:center;';
+            row.className = 'recipe-line';
             const sel = document.createElement('select');
             ingredients.forEach((i) => {
                 const o = document.createElement('option');
                 o.value = i.id;
-                o.textContent = i.name + ' (' + i.unit + ' · ' + money(i.cost) + ')';
+                o.textContent = i.name + ' (' + money(i.cost) + ' / ' + i.unit + ')';
                 sel.appendChild(o);
             });
             const qty = document.createElement('input');
-            qty.type = 'number'; qty.min = '0'; qty.step = '0.001'; qty.placeholder = 'الكمية';
-            if (line) { sel.value = line.ingredientId; qty.value = line.qty; }
+            qty.type = 'number'; qty.min = '0'; qty.step = '0.01'; qty.placeholder = 'الكمية';
+            const unit = document.createElement('select');
+            const waste = document.createElement('input');
+            waste.type = 'number'; waste.min = '0'; waste.max = '90'; waste.step = '1'; waste.placeholder = 'فاقد %';
+
+            function fillUnits() {
+                const ing = ingredients.find((i) => i.id === sel.value);
+                const base = ing ? ing.unit : 'كجم';
+                const opts = base === 'كجم' ? ['جم', 'كجم'] : base === 'لتر' ? ['مل', 'لتر'] : [base];
+                unit.innerHTML = '';
+                opts.forEach((u) => {
+                    const o = document.createElement('option');
+                    o.value = u;
+                    o.textContent = u;
+                    unit.appendChild(o);
+                });
+                unit.value = opts[0];
+            }
+            sel.onchange = fillUnits;
+            fillUnits();
+
+            if (line) {
+                sel.value = line.ingredientId;
+                fillUnits();
+                qty.value = line.inputQty != null ? line.inputQty : line.qty;
+                unit.value = line.inputUnit || line.unit || unit.value;
+                waste.value = line.waste || 0;
+            }
+
             const del = el('button', 'btn small ghost', '✕');
             del.type = 'button';
             del.onclick = () => { linesBox.removeChild(row); };
-            row.appendChild(sel); row.appendChild(qty); row.appendChild(del);
-            row._fields = { sel, qty };
+            row.appendChild(sel); row.appendChild(qty); row.appendChild(unit); row.appendChild(waste); row.appendChild(del);
+            row._fields = { sel, qty, unit, waste };
             linesBox.appendChild(row);
         }
 
@@ -347,7 +476,9 @@
             try {
                 const lines = [...linesBox.children].map((row) => ({
                     ingredientId: row._fields.sel.value,
-                    qty: Number(row._fields.qty.value || 0)
+                    qty: Number(row._fields.qty.value || 0),
+                    unit: row._fields.unit.value,
+                    waste: Number(row._fields.waste.value || 0)
                 })).filter((l) => l.qty > 0);
                 await S.cost.setRecipe(product.id, lines);
                 document.body.removeChild(modal);

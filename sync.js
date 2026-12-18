@@ -122,6 +122,7 @@
         const res = await call('/pull?since=' + (c.lastSeq || 0));
         let applied = 0;
         const conflicts = [];
+        const pendingMerges = [];
         for (const ch of res.changes || []) {
             if (ch.device_id === c.deviceId) continue; // اللي جاي مننا إحنا موجود أصلاً
             let payload = null;
@@ -130,22 +131,28 @@
             // دفعة مطابقة موجودة أصلاً (جهازين سجلوا نفس الدفع أوفلاين) → منعدّهاش تاني
             if (ch.entity === 'payments' && await Repo.hasEquivalentPayment(payload)) continue;
 
-            // أوردر مفتوح على نفس الطاولة من جهاز تاني → دمج البنود في الأقدم
+            // أوردر مفتوح على نفس الطاولة: بنسجّل المرشحين للدمج وننفّذ بعد ما كل التغييرات تتطبق
             if (ch.entity === 'orders' && payload && payload.tableId && payload.status === 'open') {
-                const local = await Repo.getOpenOrderForTable(payload.tableId);
-                if (local && local.id !== payload.id) {
-                    const keep = String(local.openedAt || '') <= String(payload.openedAt || '') ? local : payload;
-                    const drop = keep.id === local.id ? payload : local;
-                    if (keep.id === payload.id) await Repo.applyRemote('orders', payload);
-                    await Repo.mergeOrders(keep.id, drop.id);
-                    conflicts.push({ type: 'table_merged', tableId: payload.tableId, kept: keep.id, merged: drop.id });
-                    applied += 1;
-                    continue;
-                }
+                pendingMerges.push({ tableId: payload.tableId, orderId: payload.id, openedAt: payload.openedAt });
             }
 
             const r = await Repo.applyRemote(ch.entity, payload);
             if (r && r.applied) applied += 1;
+        }
+
+        // الدمج بعد ما البنود كلها وصلت — عشان مفيش بند يضيع
+        const merged = {};
+        for (const cand of pendingMerges) {
+            if (merged[cand.orderId]) continue;
+            const local = await Repo.getOpenOrderForTable(cand.tableId);
+            if (!local || local.id === cand.orderId) continue;
+            const keepLocal = String(local.openedAt || '') <= String(cand.openedAt || '');
+            const keepId = keepLocal ? local.id : cand.orderId;
+            const dropId = keepLocal ? cand.orderId : local.id;
+            const res = await Repo.mergeOrders(keepId, dropId);
+            merged[cand.orderId] = true;
+            merged[dropId] = true;
+            if (res) conflicts.push({ type: 'table_merged', tableId: cand.tableId, kept: keepId, merged: dropId, moved: res.moved, total: res.total });
         }
         c.lastSeq = res.seq || c.lastSeq;
         await saveCfg(c);
