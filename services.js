@@ -17,6 +17,29 @@
     function fail(msg) { throw new Error(msg); }
 
     // ================= التحقق =================
+    // ---------- أدوات مساعدة للنصوص والأرقام ----------
+    /** يحوّل الأرقام العربية/الفارسية لأرقام إنجليزية ويرجّع رقم. */
+    function toNumber(value) {
+        if (value == null || value === '') return 0;
+        const map = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9', '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4', '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9', '٬': '', ',': '', '٫': '.' };
+        const cleaned = String(value).replace(/[٠-٩۰-۹٬,٫]/g, (ch) => (map[ch] != null ? map[ch] : ch)).trim();
+        const n = Number(cleaned);
+        return isFinite(n) ? n : NaN;
+    }
+
+    /** يوحّد النص العربي للبحث: حالة الأحرف، الهمزات، التاء المربوطة، الياء، التشكيل، والأرقام. */
+    function normalizeText(value) {
+        return String(value == null ? '' : value)
+            .replace(/[٠-٩]/g, (ch) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(ch)))
+            .replace(/[۰-۹]/g, (ch) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(ch)))
+            .replace(/[أإآٱ]/g, 'ا')
+            .replace(/ى/g, 'ي')
+            .replace(/ة/g, 'ه')
+            .replace(/[ًٌٍَُِّْـ]/g, '')
+            .toLowerCase()
+            .trim();
+    }
+
     const validate = {
         tableId(tableId) {
             if (tableId == null) return null;
@@ -33,7 +56,7 @@
             return m;
         },
         money(v, label) {
-            const n = Number(v);
+            const n = toNumber(v);
             if (!isFinite(n) || n < 0) fail((label || 'المبلغ') + ' غير صالح');
             return Math.round(n * 100) / 100;
         },
@@ -504,6 +527,8 @@
         purchases: PurchaseService,
         cost: CostService,
         order: OrderService,
+        text: { normalize: normalizeText },
+        num: { parse: toNumber },
         report: ReportService,
         backup: BackupService,
         settings: SettingsService,

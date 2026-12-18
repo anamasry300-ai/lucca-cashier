@@ -163,7 +163,10 @@
         grid.innerHTML = '';
         const q = state.search.trim();
         let list = state.products.filter((p) => p.active !== false);
-        if (q) list = list.filter((p) => p.name.indexOf(q) !== -1);
+        if (q) {
+            const nq = S.text.normalize(q);
+            list = list.filter((p) => S.text.normalize(p.name).indexOf(nq) !== -1 || (p.badge && S.text.normalize(p.badge) === nq));
+        }
         else list = list.filter((p) => p.categoryId === state.activeCategory);
 
         if (!list.length) {
@@ -351,7 +354,7 @@
 
     function updateChange() {
         const total = state.order ? state.order.total : 0;
-        const rec = Number($('#cashReceived').value || 0);
+        const rec = S.num.parse($('#cashReceived').value || 0);
         const change = Math.max(0, rec - total);
         $('#changeDue').textContent = 'الباقي: ' + money(change);
         state.pay.received = rec;
@@ -364,7 +367,7 @@
         btn.disabled = true;
         btn.textContent = 'جاري التسجيل…';
         try {
-            const received = method === 'cash' ? Number($('#cashReceived').value || state.order.total) : null;
+            const received = method === 'cash' ? S.num.parse($('#cashReceived').value || state.order.total) : null;
             const result = await S.order.settle(orderId, method, received);
             // الفلوس مسجلة دلوقتي فعلاً (المعاملة خلصت) — بعد كده بس نعرض الفاتورة.
             $('#payModal').hidden = true;
@@ -376,6 +379,14 @@
 
             await renderTables();
             toast('تم تسجيل الدفع ✓', 'ok');
+            // تنبيه لو مكوّن خلص أو قرب يخلص بعد خصم مكوّنات الأصناف
+            try {
+                const low = await S.inventory.lowStock();
+                if (low.length) {
+                    const names = low.slice(0, 3).map((i) => i.name + ' (' + i.stock + ' ' + i.unit + ')').join('، ');
+                    setTimeout(() => toast('⚠️ مخزون قرب يخلص: ' + names, 'error'), 1600);
+                }
+            } catch (err) { /* التنبيه مش حرج */ }
         } catch (e) {
             toast('ما تمش تسجيل الدفع: ' + (e.message || e), 'error');
             btn.disabled = false;
@@ -971,7 +982,7 @@
         $('#discountInput').onchange = async (e) => {
             if (!state.order) return;
             try {
-                await S.order.setDiscount(state.order.id, Number(e.target.value) || 0);
+                await S.order.setDiscount(state.order.id, S.num.parse(e.target.value) || 0);
                 state.order = await DB.getOrder(state.order.id);
                 renderCart();
             } catch (err) { toast(err.message, 'error'); }
