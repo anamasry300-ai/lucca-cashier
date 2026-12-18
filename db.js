@@ -1,0 +1,549 @@
+/**
+ * Lucca Cashier — طبقة البيانات (IndexedDB)
+ * ---------------------------------------------------------------
+ * قواعد ثابتة في الملف ده:
+ *  1) كل عملية كتابة بتحصل جوه معاملة واحدة (transaction) — الطلب + البنود +
+ *     الدفع + سطر المزامنة. لو حصل قطع في النص، المعاملة بترجع لورا كلها.
+ *  2) الأوردر ما بيتمسحش أبداً. الحالة بس بتتغير: open → settled / void.
+ *  3) حالة الطاولة مش مخزّنة — محسوبة من الأوردرات المفتوحة، فمستحيل تعلق.
+ *  4) كل جهاز ليه deviceId، وكل أوردر رقمه deviceId-seq: إعادة المحاولة أو
+ *     المزامنة المتكررة مستحيل تعمل أوردر مكرر.
+ */
+(function (global) {
+    'use strict';
+
+    const DB_NAME = 'lucca_cashier';
+    const DB_VERSION = 1;
+
+    const STORE_DEFS = [
+        { name: 'settings', keyPath: 'key' },
+        { name: 'categories', keyPath: 'id' },
+        { name: 'products', keyPath: 'id' },
+        { name: 'tables', keyPath: 'id' },
+        { name: 'orders', keyPath: 'id', indexes: [['status', 'status'], ['tableId', 'tableId'], ['openedAt', 'openedAt'], ['day', 'day']] },
+        { name: 'order_items', keyPath: 'id', indexes: [['orderId', 'orderId']] },
+        { name: 'payments', keyPath: 'id', indexes: [['orderId', 'orderId'], ['day', 'day'], ['method', 'method']] },
+        { name: 'shifts', keyPath: 'id', indexes: [['openedAt', 'openedAt']] },
+        { name: 'outbox', keyPath: 'id', indexes: [['synced', 'synced']] },
+        { name: 'snapshots', keyPath: 'id' },
+        { name: 'audit', keyPath: 'id', indexes: [['at', 'at']] }
+    ];
+
+    let dbPromise = null;
+
+    function openDb() {
+        if (dbPromise) return dbPromise;
+        dbPromise = new Promise((resolve, reject) => {
+            const req = indexedDB.open(DB_NAME, DB_VERSION);
+            req.onupgradeneeded = (ev) => {
+                const db = req.result;
+                for (const def of STORE_DEFS) {
+                    if (db.objectStoreNames.contains(def.name)) continue;
+                    const store = db.createObjectStore(def.name, { keyPath: def.keyPath });
+                    for (const [idxName, path] of (def.indexes || [])) {
+                        store.createIndex(idxName, path, { unique: false });
+                    }
+                }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+            req.onblocked = () => reject(new Error('قاعدة البيانات مفتوحة في تاب تاني — اقفل التابات القديمة'));
+        });
+        return dbPromise;
+    }
+
+    /**
+     * ينفّذ دالة جوه معاملة واحدة.
+     * work(stores) بترجع قيمة (أو Promise) والنتيجة بترجع بعد ما المعاملة
+     * تخلص بنجاح (oncomplete) — مش بعد ما الكود يخلص. ده اللي يضمن إن
+     * "تم" ما تظهرش قبل ما البيانات تتكتب فعلاً.
+     */
+    async function run(storeNames, mode, work) {
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+            let tx;
+            try {
+                tx = db.transaction(storeNames, mode);
+            } catch (e) { reject(e); return; }
+
+            let result;
+            let workError = null;
+
+            tx.oncomplete = () => {
+                if (workError) reject(workError);
+                else resolve(result);
+            };
+            tx.onerror = () => reject(tx.error || new Error('فشل حفظ البيانات'));
+            tx.onabort = () => reject(workError || tx.error || new Error('تم إلغاء العملية'));
+
+            const stores = {};
+            storeNames.forEach((n) => { stores[n] = tx.objectStore(n); });
+
+            Promise.resolve()
+                .then(() => work(stores, tx))
+                .then((r) => { result = r; })
+                .catch((e) => { workError = e; try { tx.abort(); } catch (_) {} });
+        });
+    }
+
+    // ---------- أدوات صغيرة ----------
+    function reqToPromise(req) {
+        return new Promise((resolve, reject) => {
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    function getAll(store) {
+        return reqToPromise(store.getAll());
+    }
+
+    function uid(prefix) {
+        return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+    }
+
+    function dayKey(date) {
+        const d = date ? new Date(date) : new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return y + '-' + m + '-' + day;
+    }
+
+    // ---------- الإعدادات ----------
+    async function getSetting(key, fallback) {
+        const db = await openDb();
+        const tx = db.transaction('settings', 'readonly');
+        const row = await reqToPromise(tx.objectStore('settings').get(key));
+        return row ? row.value : fallback;
+    }
+
+    async function setSetting(key, value) {
+        return run(['settings'], 'readwrite', (s) => {
+            s.settings.put({ key: key, value: value });
+        });
+    }
+
+    async function getDeviceId() {
+        let id = await getSetting('deviceId', null);
+        if (!id) {
+            id = 'dev-' + Math.random().toString(36).slice(2, 8);
+            await setSetting('deviceId', id);
+        }
+        return id;
+    }
+
+    // ---------- التهيئة الأولى ----------
+    async function seedIfEmpty(menu) {
+        const db = await openDb();
+        const countTx = db.transaction('products', 'readonly');
+        const count = await reqToPromise(countTx.objectStore('products').count());
+        if (count > 0) return false;
+
+        await run(['categories', 'products', 'tables', 'settings'], 'readwrite', (s) => {
+            (menu || []).forEach((cat, ci) => {
+                s.categories.put({ id: cat.id, title: cat.title, icon: cat.icon, sort: ci });
+                (cat.items || []).forEach((item, ii) => {
+                    s.products.put({
+                        id: item.id,
+                        categoryId: cat.id,
+                        name: item.name,
+                        price: item.price,
+                        description: item.description || '',
+                        origins: item.origins || [],
+                        badge: item.badge || null,
+                        sort: ii,
+                        active: true
+                    });
+                });
+            });
+            // ١٤ طاولة زي ما كانت في البرنامج القديم: ١-٧ خارجي، ٨-١٤ داخلي
+            for (let n = 1; n <= 14; n++) {
+                s.tables.put({ id: n, number: n, zone: n <= 7 ? 'خارجي' : 'داخلي', active: true });
+            }
+            const defaults = {
+                cafeName: 'LUCCA',
+                cafeSub: 'SPECIALTY COFFEE',
+                address: 'شارع محمد علي - بجوار كلية التربية - بورسعيد',
+                phone: '01010058989',
+                footer: 'شكرًا لزيارتكم — هنستناكم تاني',
+                currency: 'ج.م',
+                printerWidth: 80,
+                syncEndpoint: ''
+            };
+            Object.keys(defaults).forEach((k) => s.settings.put({ key: k, value: defaults[k] }));
+        });
+        return true;
+    }
+
+    // ---------- الطاولات ----------
+    async function listTables() {
+        const db = await openDb();
+        const tx = db.transaction(['tables', 'orders'], 'readonly');
+        const tables = await reqToPromise(tx.objectStore('tables').getAll());
+        const openOrders = await reqToPromise(tx.objectStore('orders').index('status').getAll('open'));
+        const byTable = {};
+        openOrders.forEach((o) => { if (o.tableId != null) byTable[String(o.tableId)] = o; });
+        return tables
+            .sort((a, b) => a.number - b.number)
+            .map((t) => ({
+                id: t.id,
+                number: t.number,
+                zone: t.zone,
+                active: t.active !== false,
+                order: byTable[String(t.id)] || null
+            }));
+    }
+
+    // ---------- الأوردرات ----------
+    async function getOrder(orderId) {
+        const db = await openDb();
+        const tx = db.transaction(['orders', 'order_items'], 'readonly');
+        const order = await reqToPromise(tx.objectStore('orders').get(orderId));
+        if (!order) return null;
+        const items = await reqToPromise(tx.objectStore('order_items').index('orderId').getAll(orderId));
+        order.items = items.sort((a, b) => (a.addedAt || '').localeCompare(b.addedAt || ''));
+        return order;
+    }
+
+    async function getOpenOrderForTable(tableId) {
+        const db = await openDb();
+        const tx = db.transaction('orders', 'readonly');
+        const open = await reqToPromise(tx.objectStore('orders').index('status').getAll('open'));
+        return open.find((o) => String(o.tableId) === String(tableId)) || null;
+    }
+
+    /**
+     * يفتح أوردر لطاولة (أو تيك أواي/دليفري بـ tableId = null).
+     * لو فيه أوردر مفتوح لنفس الطاولة بيرجّعه بدل ما يعمل واحد جديد.
+     */
+    async function openOrder(opts) {
+        const { tableId, type } = opts || {};
+        if (tableId != null) {
+            const existing = await getOpenOrderForTable(tableId);
+            if (existing) return getOrder(existing.id);
+        }
+        const deviceId = await getDeviceId();
+        return run(['orders', 'settings', 'outbox', 'audit'], 'readwrite', async (s) => {
+            const seqRow = await reqToPromise(s.settings.get('orderSeq'));
+            const seq = (seqRow ? seqRow.value : 0) + 1;
+            s.settings.put({ key: 'orderSeq', value: seq });
+
+            const now = new Date();
+            const id = deviceId + '-' + String(seq).padStart(6, '0');
+            const order = {
+                id: id,
+                deviceId: deviceId,
+                seq: seq,
+                orderNumber: 'L' + dayKey(now).replace(/-/g, '').slice(2) + '-' + String(seq).padStart(4, '0'),
+                tableId: tableId != null ? tableId : null,
+                type: type || (tableId != null ? 'dine-in' : 'takeaway'),
+                status: 'open',
+                openedAt: now.toISOString(),
+                day: dayKey(now),
+                cashier: (await getSetting('cashierName', '')) || '',
+                subtotal: 0,
+                discount: 0,
+                total: 0,
+                printed: false
+            };
+            s.orders.put(order);
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: id, op: 'upsert', payload: order, at: now.toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'order.open', orderId: id, detail: order.type });
+            return order;
+        });
+    }
+
+    async function recalcOrder(s, orderId) {
+        const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
+        const subtotal = items.reduce((sum, it) => sum + (it.price * it.qty), 0);
+        const order = await reqToPromise(s.orders.get(orderId));
+        if (!order) throw new Error('الطلب غير موجود');
+        order.subtotal = subtotal;
+        order.total = Math.max(0, subtotal - (order.discount || 0));
+        s.orders.put(order);
+        return order;
+    }
+
+    async function addItem(orderId, product, origin, note) {
+        return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
+            const order = await reqToPromise(s.orders.get(orderId));
+            if (!order) throw new Error('الطلب غير موجود');
+            if (order.status !== 'open') throw new Error('الطلب مقفول');
+
+            const now = new Date().toISOString();
+            const price = (origin && origin.price != null) ? origin.price : product.price;
+            const name = product.name + (origin && origin.name ? ' — ' + origin.name : '');
+            const item = {
+                id: uid('it'),
+                orderId: orderId,
+                productId: product.id,
+                name: name,
+                price: price,
+                qty: 1,
+                note: note || '',
+                addedAt: now
+            };
+            s.order_items.put(item);
+            const updated = await recalcOrder(s, orderId);
+            s.outbox.put({ id: uid('ob'), entity: 'order_items', entityId: item.id, op: 'upsert', payload: item, at: now, synced: 0 });
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: now, synced: 0 });
+            return updated;
+        });
+    }
+
+    async function changeQty(orderId, itemId, delta) {
+        return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
+            const item = await reqToPromise(s.order_items.get(itemId));
+            if (!item) throw new Error('الصنف غير موجود');
+            const qty = (item.qty || 0) + delta;
+            const now = new Date().toISOString();
+            if (qty <= 0) {
+                s.order_items.delete(itemId);
+                s.outbox.put({ id: uid('ob'), entity: 'order_items', entityId: itemId, op: 'delete', payload: { id: itemId }, at: now, synced: 0 });
+            } else {
+                item.qty = qty;
+                s.order_items.put(item);
+                s.outbox.put({ id: uid('ob'), entity: 'order_items', entityId: itemId, op: 'upsert', payload: item, at: now, synced: 0 });
+            }
+            const updated = await recalcOrder(s, orderId);
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: now, synced: 0 });
+            return updated;
+        });
+    }
+
+    async function setDiscount(orderId, amount) {
+        return run(['orders', 'outbox'], 'readwrite', async (s) => {
+            const order = await reqToPromise(s.orders.get(orderId));
+            if (!order) throw new Error('الطلب غير موجود');
+            order.discount = Math.max(0, Number(amount) || 0);
+            s.orders.put(order);
+            const updated = await recalcOrder(s, orderId);
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: new Date().toISOString(), synced: 0 });
+            return updated;
+        });
+    }
+
+    /**
+     * التحصيل — العملية الأهم.
+     * معاملة واحدة: قفل الأوردر + صف الدفع + سطر المزامنة + سجل.
+     * لو رجعت بنجاح، الفلوس مسجلة. لو رمت خطأ، مفيش أي حاجة اتكتبت.
+     */
+    async function settleOrder(orderId, method, received) {
+        const deviceId = await getDeviceId();
+        return run(['orders', 'order_items', 'payments', 'outbox', 'audit', 'settings'], 'readwrite', async (s) => {
+            const order = await reqToPromise(s.orders.get(orderId));
+            if (!order) throw new Error('الطلب غير موجود');
+            if (order.status === 'settled') throw new Error('الطلب متسجل بالفعل');
+            if (order.status === 'void') throw new Error('الطلب ملغي');
+
+            const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
+            if (!items.length) throw new Error('مفيش أصناف في الطلب');
+
+            const now = new Date();
+            const total = Math.max(0, order.total || 0);
+            const seqRow = await reqToPromise(s.settings.get('paymentSeq'));
+            const pseq = (seqRow ? seqRow.value : 0) + 1;
+            s.settings.put({ key: 'paymentSeq', value: pseq });
+
+            order.status = 'settled';
+            order.settledAt = now.toISOString();
+            order.settledDay = dayKey(now);
+            order.paymentMethod = method;
+            order.totalPaid = total;
+            order.change = (method === 'cash' && received != null) ? Math.max(0, Number(received) - total) : 0;
+            s.orders.put(order);
+
+            const payment = {
+                id: deviceId + '-p' + String(pseq).padStart(6, '0'),
+                orderId: orderId,
+                orderNumber: order.orderNumber,
+                method: method,
+                amount: total,
+                received: received != null ? Number(received) : null,
+                change: order.change,
+                paidAt: now.toISOString(),
+                day: dayKey(now),
+                deviceId: deviceId,
+                seq: pseq
+            };
+            s.payments.put(payment);
+
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: order, at: now.toISOString(), synced: 0 });
+            s.outbox.put({ id: uid('ob'), entity: 'payments', entityId: payment.id, op: 'upsert', payload: payment, at: now.toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'order.settle', orderId: orderId, detail: method + ' ' + total });
+
+            return { order: order, payment: payment, items: items };
+        });
+    }
+
+    async function voidOrder(orderId, reason) {
+        return run(['orders', 'outbox', 'audit'], 'readwrite', async (s) => {
+            const order = await reqToPromise(s.orders.get(orderId));
+            if (!order) throw new Error('الطلب غير موجود');
+            if (order.status === 'settled') throw new Error('الطلب مدفوع — لازم استرداد مش إلغاء');
+            const now = new Date().toISOString();
+            order.status = 'void';
+            order.voidedAt = now;
+            order.voidReason = reason || '';
+            s.orders.put(order);
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: order, at: now, synced: 0 });
+            s.audit.put({ id: uid('au'), at: now, action: 'order.void', orderId: orderId, detail: reason || '' });
+            return order;
+        });
+    }
+
+    async function markPrinted(orderId) {
+        return run(['orders'], 'readwrite', async (s) => {
+            const order = await reqToPromise(s.orders.get(orderId));
+            if (!order) return;
+            order.printed = true;
+            order.printedAt = new Date().toISOString();
+            s.orders.put(order);
+        });
+    }
+
+    // ---------- التقارير ----------
+    async function dayReport(day) {
+        const d = day || dayKey();
+        const db = await openDb();
+        const tx = db.transaction(['payments', 'orders', 'order_items'], 'readonly');
+        const payments = await reqToPromise(tx.objectStore('payments').index('day').getAll(d));
+        const orders = await reqToPromise(tx.objectStore('orders').index('day').getAll(d));
+
+        const byMethod = { cash: 0, card: 0, transfer: 0 };
+        payments.forEach((p) => { byMethod[p.method] = (byMethod[p.method] || 0) + (p.amount || 0); });
+        const total = payments.reduce((s2, p) => s2 + (p.amount || 0), 0);
+        const openCount = orders.filter((o) => o.status === 'open').length;
+        const voidCount = orders.filter((o) => o.status === 'void').length;
+
+        return {
+            day: d,
+            total: total,
+            byMethod: byMethod,
+            paymentCount: payments.length,
+            orderCount: orders.filter((o) => o.status === 'settled').length,
+            openCount: openCount,
+            voidCount: voidCount,
+            payments: payments.sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || '')),
+            orders: orders.sort((a, b) => (b.openedAt || '').localeCompare(a.openedAt || ''))
+        };
+    }
+
+    async function recentOrders(limit) {
+        const db = await openDb();
+        const tx = db.transaction('orders', 'readonly');
+        const all = await reqToPromise(tx.objectStore('orders').getAll());
+        return all.sort((a, b) => (b.openedAt || '').localeCompare(a.openedAt || '')).slice(0, limit || 30);
+    }
+
+    // ---------- نسخة احتياطية ----------
+    async function exportAll() {
+        const db = await openDb();
+        const names = STORE_DEFS.map((s) => s.name);
+        const tx = db.transaction(names, 'readonly');
+        const data = { app: 'lucca-cashier', version: 1, exportedAt: new Date().toISOString(), stores: {} };
+        for (const n of names) {
+            data.stores[n] = await reqToPromise(tx.objectStore(n).getAll());
+        }
+        return data;
+    }
+
+    async function importAll(payload, opts) {
+        if (!payload || payload.app !== 'lucca-cashier' || !payload.stores) {
+            throw new Error('الملف مش نسخة احتياطية من لوكا كاشير');
+        }
+        const names = STORE_DEFS.map((s) => s.name);
+        return run(names, 'readwrite', (s) => {
+            names.forEach((n) => {
+                const rows = payload.stores[n] || [];
+                if (opts && opts.replace) s[n].clear();
+                rows.forEach((r) => s[n].put(r));
+            });
+        });
+    }
+
+    async function autoSnapshot() {
+        const today = dayKey();
+        const db = await openDb();
+        const tx = db.transaction('snapshots', 'readonly');
+        const existing = await reqToPromise(tx.objectStore('snapshots').get(today));
+        if (existing) return false;
+
+        const data = await exportAll();
+        await run(['snapshots'], 'readwrite', (s) => {
+            s.snapshots.put({ id: today, at: new Date().toISOString(), data: data });
+        });
+        // نمسك آخر ٧ نسخ بس
+        const db2 = await openDb();
+        const tx2 = db2.transaction('snapshots', 'readonly');
+        const all = await reqToPromise(tx2.objectStore('snapshots').getAll());
+        const old = all.sort((a, b) => a.id.localeCompare(b.id)).slice(0, Math.max(0, all.length - 7));
+        if (old.length) {
+            await run(['snapshots'], 'readwrite', (s) => old.forEach((o) => s.snapshots.delete(o.id)));
+        }
+        return true;
+    }
+
+    async function listSnapshots() {
+        const db = await openDb();
+        const tx = db.transaction('snapshots', 'readonly');
+        const all = await reqToPromise(tx.objectStore('snapshots').getAll());
+        return all.sort((a, b) => b.id.localeCompare(a.id)).map((s2) => ({ id: s2.id, at: s2.at }));
+    }
+
+    // ---------- طابور المزامنة ----------
+    async function pendingSync() {
+        const db = await openDb();
+        const tx = db.transaction('outbox', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('outbox').index('synced').getAll(0));
+        return rows.length;
+    }
+
+    async function markSynced(ids) {
+        if (!ids || !ids.length) return;
+        await run(['outbox'], 'readwrite', async (s) => {
+            for (const id of ids) {
+                const row = await reqToPromise(s.outbox.get(id));
+                if (row) { row.synced = 1; s.outbox.put(row); }
+            }
+        });
+    }
+
+    async function syncBatch(limit) {
+        const db = await openDb();
+        const tx = db.transaction('outbox', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('outbox').index('synced').getAll(0));
+        return rows.slice(0, limit || 200);
+    }
+
+    global.LuccaDB = {
+        openDb,
+        run,
+        uid,
+        dayKey,
+        getSetting,
+        setSetting,
+        getDeviceId,
+        seedIfEmpty,
+        listTables,
+        getOrder,
+        getOpenOrderForTable,
+        openOrder,
+        addItem,
+        changeQty,
+        setDiscount,
+        settleOrder,
+        voidOrder,
+        markPrinted,
+        dayReport,
+        recentOrders,
+        exportAll,
+        importAll,
+        autoSnapshot,
+        listSnapshots,
+        pendingSync,
+        markSynced,
+        syncBatch
+    };
+})(window);

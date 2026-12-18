@@ -1,0 +1,191 @@
+/**
+ * لوكا كاشير — طبقة الخدمات (Services)
+ * ---------------------------------------------------------------
+ * كل قواعد العمل والتحقق هنا، والواجهة (app.js) بتنادي الخدمات بس.
+ * الترتيب: UI → Service → Repository (db.js) → IndexedDB
+ *
+ * أي عملية بترجع نتيجة أو بترمي خطأ برسالة عربي واضحة. الواجهة ما بتقررش
+ * ولا بتتحقق من أرقام — بتعرض النتيجة.
+ */
+(function (global) {
+    'use strict';
+
+    const Repo = global.LuccaDB;
+    const METHODS = ['cash', 'card', 'transfer'];
+
+    function fail(msg) { throw new Error(msg); }
+
+    // ================= التحقق =================
+    const validate = {
+        tableId(tableId) {
+            if (tableId == null) return null;
+            const n = Number(tableId);
+            if (!Number.isInteger(n) || n <= 0) fail('رقم الطاولة غير صالح');
+            return n;
+        },
+        orderType(type) {
+            if (['dine-in', 'takeaway', 'delivery'].indexOf(type) === -1) fail('نوع الطلب غير صالح');
+            return type;
+        },
+        method(m) {
+            if (METHODS.indexOf(m) === -1) fail('طريقة الدفع غير معروفة');
+            return m;
+        },
+        money(v, label) {
+            const n = Number(v);
+            if (!isFinite(n) || n < 0) fail((label || 'المبلغ') + ' غير صالح');
+            return Math.round(n * 100) / 100;
+        },
+        discount(v, subtotal) {
+            const d = this.money(v || 0, 'الخصم');
+            if (d > subtotal) fail('الخصم أكبر من إجمالي الطلب');
+            return d;
+        },
+        received(v, total, method) {
+            if (method !== 'cash') return null;
+            if (v == null || v === '') return total;
+            const r = this.money(v, 'المبلغ المستلم');
+            if (r + 0.001 < total) fail('المبلغ المستلم أقل من الإجمالي');
+            return r;
+        },
+        product(p) {
+            if (!p || !p.id || typeof p.name !== 'string') fail('صنف غير صالح');
+            if (!isFinite(Number(p.price)) || Number(p.price) < 0) fail('سعر الصنف غير صالح');
+            return p;
+        }
+    };
+
+    // ================= الطاولات =================
+    const TablesService = {
+        async list() { return Repo.listTables(); }
+    };
+
+    // ================= الأوردرات =================
+    const OrderService = {
+        async get(orderId) {
+            if (!orderId) fail('طلب غير معروف');
+            return Repo.getOrder(orderId);
+        },
+        async recent(limit) { return Repo.recentOrders(limit || 50); },
+
+        async openForTable(tableId) {
+            const id = validate.tableId(tableId);
+            if (id == null) fail('اختار طاولة');
+            const existing = await Repo.getOpenOrderForTable(id);
+            if (existing) return Repo.getOrder(existing.id);
+            const order = await Repo.openOrder({ tableId: id, type: 'dine-in' });
+            return Repo.getOrder(order.id);
+        },
+
+        async openForType(type) {
+            const t = validate.orderType(type);
+            if (t === 'dine-in') fail('الداخلي بيحتاج طاولة');
+            const order = await Repo.openOrder({ tableId: null, type: t });
+            return Repo.getOrder(order.id);
+        },
+
+        async addProduct(orderId, product, origin) {
+            validate.product(product);
+            const order = await Repo.getOrder(orderId);
+            if (!order) fail('الطلب غير موجود');
+            if (order.status !== 'open') fail('الطلب مقفول — افتح طلب جديد');
+            if (origin && origin.price != null) {
+                validate.money(origin.price, 'سعر الاختيار');
+            }
+            await Repo.addItem(orderId, product, origin || null, '');
+            return Repo.getOrder(orderId);
+        },
+
+        async changeQty(orderId, itemId, delta) {
+            if (!itemId) fail('صنف غير معروف');
+            if (delta !== 1 && delta !== -1) fail('تغيير كمية غير صالح');
+            const order = await Repo.getOrder(orderId);
+            if (!order) fail('الطلب غير موجود');
+            if (order.status !== 'open') fail('الطلب مقفول');
+            await Repo.changeQty(orderId, itemId, delta);
+            return Repo.getOrder(orderId);
+        },
+
+        async setDiscount(orderId, amount) {
+            const order = await Repo.getOrder(orderId);
+            if (!order) fail('الطلب غير موجود');
+            if (order.status !== 'open') fail('الطلب مقفول');
+            const d = validate.discount(amount, order.subtotal || 0);
+            await Repo.setDiscount(orderId, d);
+            return Repo.getOrder(orderId);
+        },
+
+        /**
+         * التحصيل: تحقق كامل قبل أي كتابة، وبعدها معاملة واحدة في المستودع.
+         * بترجع {order, items, payment} — الواجهة بتعرض الفاتورة بعد كده بس.
+         */
+        async settle(orderId, method, received) {
+            const m = validate.method(method);
+            const order = await Repo.getOrder(orderId);
+            if (!order) fail('الطلب غير موجود');
+            if (order.status !== 'open') fail('الطلب مش مفتوح — مينفعش يتحصل تاني');
+            if (!(order.items || []).length) fail('مفيش أصناف في الطلب');
+            const total = validate.money(order.total, 'إجمالي الطلب');
+            const rec = validate.received(received, total, m);
+            return Repo.settleOrder(orderId, m, rec);
+        },
+
+        async void(orderId, reason) {
+            const order = await Repo.getOrder(orderId);
+            if (!order) fail('الطلب غير موجود');
+            if (order.status === 'settled') fail('الطلب مدفوع — الإلغاء ممنوع، لازم استرداد');
+            return Repo.voidOrder(orderId, reason || '');
+        },
+
+        async markPrinted(orderId) { return Repo.markPrinted(orderId); }
+    };
+
+    // ================= التقارير =================
+    const ReportService = {
+        async today() {
+            const r = await Repo.dayReport();
+            // تحقق ذاتي: مجموع المدفوعات لازم يساوي الإجمالي المعروض
+            const sum = (r.payments || []).reduce((s, p) => s + (p.amount || 0), 0);
+            if (Math.abs(sum - r.total) > 0.001) {
+                r.warning = 'تحذير: مجموع المدفوعات لا يطابق الإجمالي — راجع السجل';
+            }
+            return r;
+        },
+        csv(report) {
+            const lines = [['الوقت', 'رقم الفاتورة', 'الطريقة', 'المبلغ']];
+            (report.payments || []).forEach((p) => {
+                lines.push([new Date(p.paidAt).toLocaleString('ar-EG'), p.orderNumber || '', p.method, p.amount]);
+            });
+            lines.push(['', '', 'الإجمالي', report.total]);
+            return '\uFEFF' + lines.map((l) => l.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n');
+        }
+    };
+
+    // ================= النسخ الاحتياطي =================
+    const BackupService = {
+        async exportAll() { return Repo.exportAll(); },
+        async restore(payload) {
+            if (!payload || payload.app !== 'lucca-cashier') fail('الملف مش نسخة احتياطية من لوكا كاشير');
+            return Repo.importAll(payload, { replace: false });
+        },
+        async autoSnapshot() { return Repo.autoSnapshot(); },
+        async snapshots() { return Repo.listSnapshots(); }
+    };
+
+    // ================= الإعدادات =================
+    const SettingsService = {
+        async get(key, fallback) { return Repo.getSetting(key, fallback); },
+        async set(key, value) { return Repo.setSetting(key, value); },
+        async deviceId() { return Repo.getDeviceId(); }
+    };
+
+    global.LuccaServices = {
+        validate,
+        tables: TablesService,
+        order: OrderService,
+        report: ReportService,
+        backup: BackupService,
+        settings: SettingsService,
+        METHODS
+    };
+})(window);

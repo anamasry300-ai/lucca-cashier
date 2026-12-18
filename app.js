@@ -1,0 +1,563 @@
+/**
+ * لوكا كاشير — منطق الواجهة
+ * قاعدة واحدة: مفيش رسالة نجاح قبل ما البيانات تتكتب فعلاً.
+ */
+(function () {
+    'use strict';
+
+    const DB = window.LuccaDB;      // المستودع (Repository) — للقراءة العامة والنسخ
+    const S = window.LuccaServices;  // الخدمات — كل قواعد العمل والتحقق هنا
+    const CURRENCY = 'ج.م';
+
+    const state = {
+        tables: [],
+        categories: [],
+        products: [],
+        order: null,
+        activeCategory: null,
+        search: '',
+        pay: { method: null, received: null, orderId: null },
+        lastReceipt: null,
+        installPrompt: null
+    };
+
+    const $ = (sel) => document.querySelector(sel);
+    const el = (tag, cls, text) => {
+        const n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text != null) n.textContent = text;
+        return n;
+    };
+    const money = (n) => (Number(n) || 0).toFixed(0) + ' ' + CURRENCY;
+
+    function toast(msg, kind) {
+        const t = $('#toast');
+        t.textContent = msg;
+        t.className = 'toast' + (kind ? ' ' + kind : '');
+        t.hidden = false;
+        clearTimeout(toast._t);
+        toast._t = setTimeout(() => { t.hidden = true; }, 3200);
+    }
+
+    function showScreen(id) {
+        document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
+        window.scrollTo({ top: 0 });
+    }
+
+    // ================== الطاولات ==================
+    async function renderTables() {
+        state.tables = await S.tables.list();
+        const grid = $('#tablesGrid');
+        grid.innerHTML = '';
+        state.tables.filter((t) => t.active).forEach((t) => {
+            const card = el('button', 'table-card ' + (t.order ? 'busy' : 'free'));
+            card.type = 'button';
+            card.appendChild(el('div', 'num', String(t.number)));
+            card.appendChild(el('div', 'zone', t.zone));
+            if (t.order) {
+                card.appendChild(el('div', 'state', 'مشغولة'));
+                card.appendChild(el('div', 'amount', money(t.order.total)));
+            } else {
+                card.appendChild(el('div', 'state', 'متاحة'));
+            }
+            card.onclick = () => openTable(t);
+            grid.appendChild(card);
+        });
+
+        const open = await S.order.recent(50);
+        const floating = open.filter((o) => o.status === 'open' && o.tableId == null);
+        const wrap = $('#openOrdersWrap');
+        const list = $('#openOrders');
+        list.innerHTML = '';
+        if (!floating.length) {
+            wrap.hidden = true;
+        } else {
+            wrap.hidden = false;
+            floating.forEach((o) => {
+                const c = el('button', 'open-order-card');
+                c.type = 'button';
+                c.appendChild(el('div', null, (o.type === 'delivery' ? '🛵 دليفري' : '🛵 تيك أواي') + ' — ' + o.orderNumber));
+                c.appendChild(el('div', 'muted', money(o.total)));
+                c.onclick = () => loadOrder(o.id);
+                list.appendChild(c);
+            });
+        }
+        await refreshPills();
+    }
+
+    async function openTable(t) {
+        if (t.order) return loadOrder(t.order.id);
+        const order = await S.order.openForTable(t.id);
+        await loadOrder(order.id);
+    }
+
+    async function openType(type) {
+        const order = await S.order.openForType(type);
+        await loadOrder(order.id);
+    }
+
+    async function loadOrder(orderId) {
+        const order = await S.order.get(orderId);
+        if (!order) { toast('الطلب غير موجود', 'error'); return; }
+        state.order = order;
+        state.activeCategory = state.activeCategory || (state.categories[0] && state.categories[0].id);
+        $('#orderTitle').textContent = order.tableId != null ? ('طاولة ' + order.tableId) : (order.type === 'delivery' ? 'دليفري' : 'تيك أواي');
+        $('#cartTable').textContent = order.orderNumber;
+        $('#discountInput').value = order.discount || 0;
+        renderProducts();
+        renderCart();
+        showScreen('screen-order');
+    }
+
+    // ================== المنيو ==================
+    function renderCategories() {
+        const wrap = $('#catTabs');
+        wrap.innerHTML = '';
+        state.categories.forEach((c) => {
+            const b = el('button', 'cat-tab' + (state.activeCategory === c.id ? ' active' : ''), (c.icon || '') + ' ' + c.title);
+            b.type = 'button';
+            b.onclick = () => { state.activeCategory = c.id; renderCategories(); renderProducts(); };
+            wrap.appendChild(b);
+        });
+    }
+
+    function renderProducts() {
+        const grid = $('#productsGrid');
+        grid.innerHTML = '';
+        const q = state.search.trim();
+        let list = state.products.filter((p) => p.active !== false);
+        if (q) list = list.filter((p) => p.name.indexOf(q) !== -1);
+        else list = list.filter((p) => p.categoryId === state.activeCategory);
+
+        if (!list.length) {
+            grid.appendChild(el('p', 'muted', 'مفيش أصناف مطابقة'));
+            return;
+        }
+        list.forEach((p) => {
+            const b = el('button', 'product');
+            b.type = 'button';
+            b.appendChild(el('div', 'pname', p.name));
+            if (p.badge) b.appendChild(el('div', 'pbadge', p.badge === 'popular' ? 'مطلوب' : p.badge === 'new' ? 'جديد' : 'مميز'));
+            b.appendChild(el('div', 'pprice', money(p.price)));
+            b.onclick = () => addToCart(p);
+            grid.appendChild(b);
+        });
+    }
+
+    async function addToCart(product) {
+        if (!state.order) return;
+        try {
+            if (product.origins && product.origins.length) {
+                const origin = await pickOrigin(product);
+                if (!origin) return;
+                state.order = await S.order.addProduct(state.order.id, product, origin);
+            } else {
+                state.order = await S.order.addProduct(state.order.id, product, null);
+            }
+            renderCart();
+        } catch (e) {
+            toast(e.message || 'تعذر إضافة الصنف', 'error');
+        }
+    }
+
+    function pickOrigin(product) {
+        return new Promise((resolve) => {
+            const modal = el('div', 'modal');
+            const card = el('div', 'modal-card');
+            card.appendChild(el('h2', null, 'اختيار — ' + product.name));
+            const grid = el('div', 'pay-methods');
+            product.origins.forEach((o) => {
+                const name = typeof o === 'string' ? o : o.name;
+                const price = (typeof o === 'object' && o.price != null) ? o.price : product.price;
+                const b = el('button', 'btn pay-method', name + ' · ' + money(price));
+                b.type = 'button';
+                b.onclick = () => { document.body.removeChild(modal); resolve({ name: name, price: price }); };
+                grid.appendChild(b);
+            });
+            card.appendChild(grid);
+            const cancel = el('button', 'btn ghost', 'رجوع');
+            cancel.type = 'button';
+            cancel.style.marginTop = '14px';
+            cancel.onclick = () => { document.body.removeChild(modal); resolve(null); };
+            card.appendChild(cancel);
+            modal.appendChild(card);
+            document.body.appendChild(modal);
+        });
+    }
+
+    // ================== السلة ==================
+    function renderCart() {
+        const wrap = $('#cartItems');
+        wrap.innerHTML = '';
+        const order = state.order;
+        if (!order) return;
+        const items = order.items || [];
+        $('#cartCount').textContent = items.reduce((s, i) => s + i.qty, 0) + ' صنف';
+        $('#cartSubtotal').textContent = money(order.subtotal);
+        $('#cartTotal').textContent = money(order.total);
+
+        if (!items.length) {
+            wrap.appendChild(el('div', 'cart-empty', 'لسه مفيش أصناف — دوس على صنف من المنيو.'));
+            return;
+        }
+        items.forEach((it) => {
+            const row = el('div', 'cart-item');
+            const left = el('div');
+            left.appendChild(el('div', 'name', it.name));
+            left.appendChild(el('div', 'price', money(it.price) + ' × ' + it.qty));
+            const qty = el('div', 'qty');
+            const minus = el('button', null, '−');
+            minus.type = 'button';
+            minus.onclick = async () => {
+                try { state.order = await DB.getOrder(order.id); } catch (e) {}
+                state.order = await S.order.changeQty(order.id, it.id, -1).then(() => DB.getOrder(order.id));
+                renderCart();
+            };
+            const plus = el('button', null, '+');
+            plus.type = 'button';
+            plus.onclick = async () => {
+                state.order = await S.order.changeQty(order.id, it.id, +1).then(() => DB.getOrder(order.id));
+                renderCart();
+            };
+            qty.appendChild(minus);
+            qty.appendChild(el('span', null, String(it.qty)));
+            qty.appendChild(plus);
+            row.appendChild(left);
+            row.appendChild(qty);
+            wrap.appendChild(row);
+        });
+    }
+
+    // ================== الدفع ==================
+    function openPay() {
+        const order = state.order;
+        if (!order) return;
+        if (!(order.items || []).length) { toast('ضيف أصناف الأول', 'error'); return; }
+        state.pay = { method: null, received: null, orderId: order.id };
+        $('#payTotal').textContent = money(order.total);
+        $('#cashRow').hidden = true;
+        $('#cashReceived').value = '';
+        $('#changeDue').textContent = 'الباقي: 0 ' + CURRENCY;
+        $('#payConfirm').disabled = true;
+        $('#payHint').textContent = 'اختار طريقة الدفع الأول.';
+        document.querySelectorAll('.pay-method').forEach((b) => b.classList.remove('active'));
+        $('#payModal').hidden = false;
+    }
+
+    function chooseMethod(method) {
+        state.pay.method = method;
+        document.querySelectorAll('.pay-method').forEach((b) => b.classList.toggle('active', b.dataset.method === method));
+        const cash = method === 'cash';
+        $('#cashRow').hidden = !cash;
+        $('#payConfirm').disabled = false;
+        $('#payHint').textContent = cash ? 'اكتب المبلغ المستلم (أو سيب صفر لو بالمظبوط).' : 'اضغط تأكيد الدفع لتسجيل الفاتورة.';
+        if (cash) {
+            const total = state.order.total;
+            $('#cashReceived').value = String(total);
+            updateChange();
+            $('#cashReceived').focus();
+        }
+    }
+
+    function updateChange() {
+        const total = state.order ? state.order.total : 0;
+        const rec = Number($('#cashReceived').value || 0);
+        const change = Math.max(0, rec - total);
+        $('#changeDue').textContent = 'الباقي: ' + money(change);
+        state.pay.received = rec;
+    }
+
+    async function confirmPay() {
+        const { method, orderId } = state.pay;
+        if (!method || !orderId) return;
+        const btn = $('#payConfirm');
+        btn.disabled = true;
+        btn.textContent = 'جاري التسجيل…';
+        try {
+            const received = method === 'cash' ? Number($('#cashReceived').value || state.order.total) : null;
+            const result = await S.order.settle(orderId, method, received);
+            // الفلوس مسجلة دلوقتي فعلاً (المعاملة خلصت) — بعد كده بس نعرض الفاتورة.
+            $('#payModal').hidden = true;
+            state.lastReceipt = result;
+            showReceipt(result);
+            state.order = null;
+            await renderTables();
+            toast('تم تسجيل الدفع ✓', 'ok');
+        } catch (e) {
+            toast('ما تمش تسجيل الدفع: ' + (e.message || e), 'error');
+            btn.disabled = false;
+        } finally {
+            btn.textContent = 'تأكيد الدفع';
+        }
+    }
+
+    // ================== الفاتورة ==================
+    function receiptHtml(result) {
+        const o = result.order;
+        const items = result.items || [];
+        const dt = new Date(o.settledAt || o.openedAt);
+        const time = dt.toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
+        const rows = items.map((i) => (
+            '<tr><td>' + esc(i.name) + '</td><td>' + i.qty + '</td><td>' + money(i.price * i.qty) + '</td></tr>'
+        )).join('');
+        const methodLabel = { cash: 'كاش', card: 'فيزا', transfer: 'تحويل' }[o.paymentMethod] || o.paymentMethod;
+        return '' +
+            '<h3>LUCCA</h3>' +
+            '<div class="center small">SPECIALTY COFFEE</div>' +
+            '<div class="center small">' + esc(state.cafeAddress || '') + '</div>' +
+            '<div class="center small">' + esc(state.cafePhone || '') + '</div>' +
+            '<hr>' +
+            '<div>فاتورة: ' + esc(o.orderNumber) + '</div>' +
+            '<div>' + esc(o.tableId != null ? ('طاولة ' + o.tableId) : (o.type === 'delivery' ? 'دليفري' : 'تيك أواي')) + '</div>' +
+            '<div>' + esc(time) + '</div>' +
+            '<hr>' +
+            '<table><tr><th>الصنف</th><th>كمية</th><th>مبلغ</th></tr>' + rows + '</table>' +
+            '<div class="totals">' +
+            '<div>المجموع: ' + money(o.subtotal) + '</div>' +
+            (o.discount ? '<div>خصم: ' + money(o.discount) + '</div>' : '') +
+            '<div>الإجمالي: ' + money(o.total) + '</div>' +
+            '<div>الدفع: ' + methodLabel + '</div>' +
+            (o.change ? '<div>الباقي: ' + money(o.change) + '</div>' : '') +
+            '</div>' +
+            '<hr><div class="center small">' + esc(state.cafeFooter || '') + '</div>';
+    }
+
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function showReceipt(result) {
+        $('#receiptPrint').innerHTML = receiptHtml(result);
+        $('#receiptModal').hidden = false;
+    }
+
+    async function printReceipt() {
+        try {
+            window.print();
+            if (state.lastReceipt && state.lastReceipt.order) {
+                await S.order.markPrinted(state.lastReceipt.order.id);
+            }
+        } catch (e) {
+            toast('الطباعة مش متاحة دلوقتي — الفاتورة متسجلة، تقدر تطبعها بعدين', 'error');
+        }
+    }
+
+    // ================== التقرير ==================
+    async function renderReport() {
+        const r = await S.report.today();
+        const body = $('#reportBody');
+        body.innerHTML = '';
+
+        const kpis = el('div', 'kpis');
+        const kpi = (label, value, extra) => {
+            const c = el('div', 'kpi');
+            c.appendChild(el('div', 'label', label));
+            c.appendChild(el('div', 'value', value));
+            if (extra) c.appendChild(el('div', 'muted', extra));
+            return c;
+        };
+        kpis.appendChild(kpi('إجمالي اليوم', money(r.total), r.day));
+        kpis.appendChild(kpi('كاش', money(r.byMethod.cash || 0)));
+        kpis.appendChild(kpi('فيزا', money(r.byMethod.card || 0)));
+        kpis.appendChild(kpi('تحويل', money(r.byMethod.transfer || 0)));
+        kpis.appendChild(kpi('عدد الفواتير', String(r.orderCount), r.paymentCount + ' عملية دفع'));
+        kpis.appendChild(kpi('طلبات لسه مفتوحة', String(r.openCount), r.voidCount ? (r.voidCount + ' ملغي') : ''));
+        body.appendChild(kpis);
+
+        const payCard = el('div', 'list-card');
+        payCard.appendChild(el('h2', null, 'المدفوعات (' + r.payments.length + ')'));
+        if (!r.payments.length) {
+            payCard.appendChild(el('p', 'muted', 'مفيش مدفوعات النهاردة.'));
+        } else {
+            r.payments.forEach((p) => {
+                const row = el('div', 'list-row');
+                const label = { cash: 'كاش', card: 'فيزا', transfer: 'تحويل' }[p.method] || p.method;
+                const t = new Date(p.paidAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+                row.appendChild(el('span', null, t + ' — ' + (p.orderNumber || '') + ' — ' + label));
+                row.appendChild(el('strong', null, money(p.amount)));
+                payCard.appendChild(row);
+            });
+        }
+        body.appendChild(payCard);
+
+        const ordCard = el('div', 'list-card');
+        ordCard.appendChild(el('h2', null, 'أوردرات اليوم (' + r.orders.length + ')'));
+        if (!r.orders.length) {
+            ordCard.appendChild(el('p', 'muted', 'مفيش أوردرات النهاردة.'));
+        } else {
+            r.orders.slice(0, 60).forEach((o) => {
+                const row = el('div', 'list-row');
+                const st = o.status === 'settled' ? 'مدفوع' : o.status === 'void' ? 'ملغي' : 'مفتوح';
+                row.appendChild(el('span', null, o.orderNumber + ' — ' + (o.tableId != null ? ('طاولة ' + o.tableId) : o.type) + ' — ' + st));
+                const right = el('span');
+                right.appendChild(el('strong', null, money(o.total)));
+                if (o.status === 'settled') {
+                    const rp = el('button', 'btn ghost small', '🖨️');
+                    rp.type = 'button';
+                    rp.title = 'إعادة طباعة';
+                    rp.style.marginRight = '8px';
+                    rp.onclick = async () => {
+                        const full = await S.order.get(o.id);
+                        state.lastReceipt = { order: full, items: full.items };
+                        showReceipt(state.lastReceipt);
+                    };
+                    right.appendChild(rp);
+                }
+                row.appendChild(right);
+                ordCard.appendChild(row);
+            });
+        }
+        body.appendChild(ordCard);
+    }
+
+    function download(filename, text, mime) {
+        const blob = new Blob([text], { type: mime || 'application/json;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    }
+
+    async function exportCsv() {
+        const r = await S.report.today();
+        download('lucca-report-' + r.day + '.csv', S.report.csv(r), 'text/csv;charset=utf-8');
+    }
+
+    async function exportJson() {
+        const data = await S.backup.exportAll();
+        download('lucca-backup-' + DB.dayKey() + '.json', JSON.stringify(data, null, 1));
+        toast('تم تنزيل النسخة الاحتياطية', 'ok');
+    }
+
+    // ================== حالة عامة ==================
+    async function refreshPills() {
+        const pending = await DB.pendingSync();
+        const syncPill = $('#syncPill');
+        syncPill.textContent = pending ? (pending + ' للمزامنة') : 'محفوظ محلياً';
+        syncPill.classList.toggle('warn', pending > 0);
+        const net = $('#netPill');
+        net.textContent = navigator.onLine ? 'متصل' : 'أوفلاين';
+        net.classList.toggle('warn', !navigator.onLine);
+        net.classList.toggle('ok', navigator.onLine);
+    }
+
+    // ================== التشغيل ==================
+    async function boot() {
+        try {
+            await DB.openDb();
+            await DB.seedIfEmpty(window.LUCCA_MENU || []);
+            const [cats, prods] = await Promise.all([
+                DB.run(['categories'], 'readonly', (s) => s.categories.getAll()),
+                DB.run(['products'], 'readonly', (s) => s.products.getAll())
+            ]);
+            state.categories = cats.sort((a, b) => (a.sort || 0) - (b.sort || 0));
+            state.products = prods.sort((a, b) => (a.sort || 0) - (b.sort || 0));
+            state.activeCategory = state.categories[0] && state.categories[0].id;
+            renderCategories();
+
+            state.cafeAddress = await S.settings.get('address', '');
+            state.cafePhone = await S.settings.get('phone', '');
+            state.cafeFooter = await S.settings.get('footer', '');
+            $('#cashierName').value = await S.settings.get('cashierName', '');
+            $('#syncEndpoint').value = await S.settings.get('syncEndpoint', '');
+            $('#printerWidth').value = String(await S.settings.get('printerWidth', 80));
+            $('#deviceInfo').textContent = 'معرّف الجهاز: ' + await S.settings.deviceId();
+
+            await renderTables();
+            await S.backup.autoSnapshot();
+            const snaps = await S.backup.snapshots();
+            $('#snapshotInfo').textContent = snaps.length ? ('آخر نسخة تلقائية: ' + snaps[0].id) : '';
+
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.register('sw.js').catch(() => {});
+            }
+        } catch (e) {
+            toast('مشكلة في التشغيل: ' + (e.message || e), 'error');
+        }
+    }
+
+    // ================== الأحداث ==================
+    document.addEventListener('DOMContentLoaded', () => {
+        boot();
+
+        $('#btnReport').onclick = async () => { await renderReport(); showScreen('screen-report'); };
+        $('#btnReportBack').onclick = () => showScreen('screen-tables');
+        $('#btnSettings').onclick = () => showScreen('screen-settings');
+        $('#btnSettingsBack').onclick = () => showScreen('screen-tables');
+        $('#btnBackTables').onclick = async () => { await renderTables(); showScreen('screen-tables'); };
+        $('#btnTakeaway').onclick = () => openType('takeaway');
+        $('#btnDelivery').onclick = () => openType('delivery');
+
+        $('#searchBox').oninput = (e) => { state.search = e.target.value; renderProducts(); };
+        $('#btnPay').onclick = openPay;
+        $('#payCancel').onclick = () => { $('#payModal').hidden = true; };
+        document.querySelectorAll('.pay-method').forEach((b) => {
+            b.onclick = () => chooseMethod(b.dataset.method);
+        });
+        $('#cashReceived').oninput = updateChange;
+        $('#payConfirm').onclick = confirmPay;
+        $('#btnPrintReceipt').onclick = printReceipt;
+        $('#btnCloseReceipt').onclick = () => { $('#receiptModal').hidden = true; };
+
+        $('#discountInput').onchange = async (e) => {
+            if (!state.order) return;
+            try {
+                await S.order.setDiscount(state.order.id, Number(e.target.value) || 0);
+                state.order = await DB.getOrder(state.order.id);
+                renderCart();
+            } catch (err) { toast(err.message, 'error'); }
+        };
+
+        $('#btnVoidOrder').onclick = async () => {
+            if (!state.order) return;
+            if (!confirm('إلغاء الطلب بالكامل؟')) return;
+            try {
+                await S.order.void(state.order.id, 'إلغاء من الكاشير');
+                state.order = null;
+                await renderTables();
+                showScreen('screen-tables');
+                toast('تم إلغاء الطلب', 'ok');
+            } catch (e) { toast(e.message, 'error'); }
+        };
+
+        $('#btnExportCsv').onclick = exportCsv;
+        $('#btnExportJson').onclick = exportJson;
+        $('#btnBackup').onclick = exportJson;
+        $('#btnRestore').onclick = () => $('#restoreFile').click();
+        $('#restoreFile').onchange = async (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            if (!confirm('استعادة النسخة هتضيف/تستبدل البيانات الحالية. نكمل؟')) return;
+            try {
+                const text = await file.text();
+                await S.backup.restore(JSON.parse(text));
+                toast('تم الاستعادة', 'ok');
+                location.reload();
+            } catch (err) { toast('فشل الاستعادة: ' + err.message, 'error'); }
+        };
+        $('#cashierName').onchange = (e) => S.settings.set('cashierName', e.target.value);
+        $('#syncEndpoint').onchange = (e) => S.settings.set('syncEndpoint', e.target.value);
+        $('#printerWidth').onchange = (e) => S.settings.set('printerWidth', e.target.value);
+
+        window.addEventListener('online', refreshPills);
+        window.addEventListener('offline', refreshPills);
+        window.addEventListener('beforeinstallprompt', (e) => {
+            e.preventDefault();
+            state.installPrompt = e;
+            $('#btnInstall').hidden = false;
+        });
+        $('#btnInstall').onclick = async () => {
+            if (!state.installPrompt) return;
+            state.installPrompt.prompt();
+            await state.installPrompt.userChoice;
+            state.installPrompt = null;
+            $('#btnInstall').hidden = true;
+        };
+        $('#appVersion').textContent = 'الإصدار 1.0.0 — محلي أولاً';
+        setInterval(refreshPills, 20000);
+    });
+
+    window.LuccaApp = { state, renderTables, renderReport, openPay, confirmPay, printReceipt };
+})();
