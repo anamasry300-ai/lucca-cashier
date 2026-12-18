@@ -140,6 +140,7 @@
         current = { userId: user.id, name: user.name, role: user.role, at: new Date().toISOString() };
         saveSession(current);
         touch();
+        startIdleWatch();
     }
 
     function logout() {
@@ -155,6 +156,7 @@
         const m = Number(minutes);
         idleMinutes = (m >= 1 && m <= 240) ? m : DEFAULT_IDLE_MINUTES;
         touch();
+        if (current) startIdleWatch();
     }
 
     function touch() {
