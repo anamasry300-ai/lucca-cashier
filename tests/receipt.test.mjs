@@ -49,7 +49,15 @@ test('both receipt languages print Latin numbers and Cairo dates, preserving RTL
     assert.doesNotMatch(html, /[٠-٩۰-۹]/);
     assert.match(html, /2026\/12\/18 · 6:02 PM/);
     assert.match(html, /TEST-123/);
+    assert.match(html, /<bdi>14<\/bdi>/);
   }
   assert.equal(globalThis.LuccaFormat.time('2026-12-18T22:02:00Z'),'12:02 AM');
   assert.equal(globalThis.LuccaFormat.day('2026-12-18'),'2026/12/18');
+});
+
+test('shared currency output keeps Latin counts, fractions and the Arabic currency label', () => {
+  const F = globalThis.LuccaFormat;
+  assert.equal(F.money(70),'70 ج.م');
+  assert.equal(F.money('۱۵۰٫۲۵'),'150.25 ج.م');
+  assert.equal(F.digits('مدفوع ٨٠ · ١ دفعة'),'مدفوع 80 · 1 دفعة');
 });

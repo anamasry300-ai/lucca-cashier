@@ -7,7 +7,10 @@
     function digits(value) {
         return String(value ?? '').replace(/[\u0660-\u0669\u06f0-\u06f9]/g, c => String(c.charCodeAt(0) & 0xf));
     }
-    function number(value) { return numeric.format(Number(value) || 0); }
+    function number(value) {
+        const parsed = typeof value === 'string' ? Number(digits(value).replaceAll('٬','').replaceAll('٫','.')) : Number(value);
+        return numeric.format(Number.isFinite(parsed) ? parsed : 0);
+    }
     function money(value) { return number(value) + ' ج.م'; }
     function clockParts(value) {
         if (value == null || value === '') return null;

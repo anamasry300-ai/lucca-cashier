@@ -69,7 +69,7 @@
         state.tables.filter((t) => t.active).forEach((t) => {
             const card = el('button', 'table-card ' + (t.order ? 'busy' : 'free'));
             card.type = 'button';
-            card.appendChild(el('div', 'num', String(t.number)));
+            card.appendChild(el('div', 'num', F.number(t.number)));
             card.appendChild(el('div', 'zone', t.zone));
             if (t.order) {
                 const st = el('div', 'state');
@@ -79,7 +79,7 @@
                 const remaining = Math.max(0, Math.round(((t.order.total || 0) - (t.order.paidTotal || 0)) * 100) / 100);
                 card.appendChild(el('div', 'amount', money(remaining)));
                 if (t.order.paidTotal > 0) {
-                    card.appendChild(el('div', 'partial-badge', 'مدفوع ' + money(t.order.paidTotal) + ' · ' + (t.order.paymentCount || 1) + ' دفعة'));
+                    card.appendChild(el('div', 'partial-badge', 'مدفوع ' + money(t.order.paidTotal) + ' · ' + F.number(t.order.paymentCount || 1) + ' دفعة'));
                 }
                 const tm = el('div', 'timer', 'من ' + elapsed(t.order.openedAt));
                 tm.dataset.open = t.order.openedAt;
@@ -717,8 +717,8 @@
         kpis.appendChild(kpi('كاش', money(r.byMethod.cash || 0)));
         kpis.appendChild(kpi('فيزا', money(r.byMethod.card || 0)));
         kpis.appendChild(kpi('تحويل', money(r.byMethod.transfer || 0)));
-        kpis.appendChild(kpi('عدد الفواتير', String(r.orderCount), r.paymentCount + ' عملية دفع'));
-        kpis.appendChild(kpi('طلبات لسه مفتوحة', String(r.openCount), r.voidCount ? (r.voidCount + ' ملغي') : ''));
+        kpis.appendChild(kpi('عدد الفواتير', F.number(r.orderCount), F.number(r.paymentCount) + ' عملية دفع'));
+        kpis.appendChild(kpi('طلبات لسه مفتوحة', F.number(r.openCount), r.voidCount ? (F.number(r.voidCount) + ' ملغي') : ''));
         body.appendChild(kpis);
 
         // الزيادة تحت المراجعة: دفعات فوق إجمالي الفاتورة
