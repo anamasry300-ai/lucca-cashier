@@ -231,6 +231,9 @@
             if (existing) return getOrder(existing.id);
         }
         const deviceId = await getDeviceId();
+        // ملاحظة: قراءة الإعدادات بتتم قبل المعاملة — ممنوع نفتح معاملة تانية
+        // جوه معاملة readwrite (ده بيعلّق العملية أو يرمي خطأ).
+        const cashierName = await getSetting('cashierName', '');
         return run(['orders', 'settings', 'outbox', 'audit'], 'readwrite', async (s) => {
             const seqRow = await reqToPromise(s.settings.get('orderSeq'));
             const seq = (seqRow ? seqRow.value : 0) + 1;
@@ -248,7 +251,7 @@
                 status: 'open',
                 openedAt: now.toISOString(),
                 day: dayKey(now),
-                cashier: (await getSetting('cashierName', '')) || '',
+                cashier: cashierName || '',
                 subtotal: 0,
                 discount: 0,
                 total: 0,
