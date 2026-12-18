@@ -447,6 +447,37 @@
         return all.sort((a, b) => (b.openedAt || '').localeCompare(a.openedAt || '')).slice(0, limit || 30);
     }
 
+    // ---------- المنيو (المستودع) ----------
+    async function listCategories() {
+        const db = await openDb();
+        const tx = db.transaction('categories', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('categories').getAll());
+        return rows.sort((a, b) => (a.sort || 0) - (b.sort || 0));
+    }
+
+    async function listProducts() {
+        const db = await openDb();
+        const tx = db.transaction('products', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('products').getAll());
+        return rows.sort((a, b) => (a.sort || 0) - (b.sort || 0));
+    }
+
+    async function saveProduct(product) {
+        return run(['products', 'outbox', 'audit'], 'readwrite', (s) => {
+            s.products.put(product);
+            s.outbox.put({ id: uid('ob'), entity: 'products', entityId: product.id, op: 'upsert', payload: product, at: new Date().toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: new Date().toISOString(), action: 'product.save', orderId: product.id, detail: product.name + ' ' + product.price });
+            return product;
+        });
+    }
+
+    async function deleteProduct(id) {
+        return run(['products', 'outbox'], 'readwrite', (s) => {
+            s.products.delete(id);
+            s.outbox.put({ id: uid('ob'), entity: 'products', entityId: id, op: 'delete', payload: { id: id }, at: new Date().toISOString(), synced: 0 });
+        });
+    }
+
     // ---------- نسخة احتياطية ----------
     async function exportAll() {
         const db = await openDb();
@@ -537,6 +568,10 @@
         getDeviceId,
         seedIfEmpty,
         listTables,
+        listCategories,
+        listProducts,
+        saveProduct,
+        deleteProduct,
         getOrder,
         getOpenOrderForTable,
         openOrder,

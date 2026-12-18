@@ -140,6 +140,55 @@
         async markPrinted(orderId) { return Repo.markPrinted(orderId); }
     };
 
+    // ================= المنيو =================
+    const MenuService = {
+        async categories() { return Repo.listCategories(); },
+        async products() { return Repo.listProducts(); },
+
+        /**
+         * إنشاء أو تعديل صنف. التحقق هنا مش في الواجهة:
+         * اسم مش فاضي، سعر رقم موجب، قسم موجود.
+         */
+        async save(input) {
+            const name = String(input && input.name || '').trim();
+            if (name.length < 2) fail('اسم الصنف قصير جداً');
+            if (name.length > 60) fail('اسم الصنف طويل جداً');
+            const price = validate.money(input.price, 'السعر');
+            if (price <= 0) fail('السعر لازم يكون أكبر من صفر');
+            const catId = String(input.categoryId || '');
+            const cats = await Repo.listCategories();
+            if (!cats.some((c) => c.id === catId)) fail('اختار قسم صحيح');
+
+            const existing = input.id ? (await Repo.listProducts()).find((p) => p.id === input.id) : null;
+            const product = {
+                id: existing ? existing.id : ('p-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)),
+                categoryId: catId,
+                name: name,
+                price: price,
+                description: input.description != null ? String(input.description) : (existing ? existing.description : ''),
+                origins: existing ? (existing.origins || []) : [],
+                badge: existing ? (existing.badge || null) : null,
+                sort: existing ? existing.sort : 999,
+                active: input.active !== false
+            };
+            return Repo.saveProduct(product);
+        },
+
+        async setActive(id, active) {
+            const products = await Repo.listProducts();
+            const p = products.find((x) => x.id === id);
+            if (!p) fail('الصنف غير موجود');
+            p.active = Boolean(active);
+            return Repo.saveProduct(p);
+        },
+
+        async remove(id) {
+            const products = await Repo.listProducts();
+            if (!products.some((x) => x.id === id)) fail('الصنف غير موجود');
+            return Repo.deleteProduct(id);
+        }
+    };
+
     // ================= التقارير =================
     const ReportService = {
         async today() {
@@ -182,6 +231,7 @@
     global.LuccaServices = {
         validate,
         tables: TablesService,
+        menu: MenuService,
         order: OrderService,
         report: ReportService,
         backup: BackupService,

@@ -194,3 +194,13 @@ main{padding:16px;max-width:1280px;margin:0 auto}
   #receiptModal .modal-actions{display:none}
   @page{margin:4mm}
 }
+
+/* menu admin */
+.menu-admin-list{margin-top:14px;display:grid;gap:8px}
+.menu-row{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;align-items:center;gap:10px}
+.menu-row .info{flex:1;min-width:0}
+.menu-row .nm{font-weight:700}
+.menu-row .meta{color:var(--muted);font-size:.82rem}
+.menu-row .pr{font-weight:800;color:var(--accent);white-space:nowrap}
+.menu-row.off{opacity:.55}
+.menu-row .acts{display:flex;gap:6px}

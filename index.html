@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.0.3">
+<link rel="stylesheet" href="app.css?v=1.1.0">
 </head>
 <body>
 
@@ -20,6 +20,7 @@
     <div class="topbar-actions">
         <span class="pill" id="netPill" title="حالة الاتصال">متصل</span>
         <span class="pill" id="syncPill" title="طلبات في انتظار المزامنة">0 للمزامنة</span>
+        <button class="btn ghost" id="btnMenu" type="button">🍽️ المنيو</button>
         <button class="btn ghost" id="btnReport" type="button">📊 تقرير اليوم</button>
         <button class="btn ghost" id="btnSettings" type="button">⚙️ إعدادات</button>
     </div>
@@ -89,6 +90,19 @@
         </div>
     </div>
     <div id="reportBody" class="report-body"></div>
+</section>
+
+<!-- ============ المنيو ============ -->
+<section id="screen-menu" class="screen">
+    <div class="section-head">
+        <button class="btn ghost" id="btnMenuBack" type="button">← رجوع</button>
+        <h1>المنيو</h1>
+        <div class="head-actions">
+            <button class="btn" id="btnAddProduct" type="button">➕ صنف جديد</button>
+        </div>
+    </div>
+    <input type="search" id="menuSearch" class="search" placeholder="ابحث عن صنف…" autocomplete="off">
+    <div id="menuList" class="menu-admin-list"></div>
 </section>
 
 <!-- ============ الإعدادات ============ -->
@@ -181,11 +195,36 @@
     </div>
 </div>
 
+<!-- ============ مودال الصنف ============ -->
+<div class="modal" id="productModal" hidden>
+    <div class="modal-card">
+        <h2 id="productModalTitle">صنف جديد</h2>
+        <label>الاسم
+            <input type="text" id="prodName" placeholder="مثال: لاتيه كبير">
+        </label>
+        <label>السعر (ج.م)
+            <input type="number" id="prodPrice" inputmode="decimal" min="0" step="1" placeholder="0">
+        </label>
+        <label>القسم
+            <select id="prodCategory"></select>
+        </label>
+        <label style="flex-direction:row;align-items:center;gap:10px;font-weight:600;">
+            <input type="checkbox" id="prodActive" checked style="width:22px;height:22px;">
+            متاح للبيع
+        </label>
+        <div class="modal-actions">
+            <button class="btn ghost" id="prodCancel" type="button">رجوع</button>
+            <button class="btn" id="prodSave" type="button">حفظ</button>
+        </div>
+        <p class="muted">السعر الجديد بيسري على الأوردرات الجديدة بس — الفواتير القديمة بتحتفظ بسعرها وقت البيع.</p>
+    </div>
+</div>
+
 <div id="toast" class="toast" hidden></div>
 
-<script src="menu.js?v=1.0.3"></script>
-<script src="db.js?v=1.0.3"></script>
-<script src="services.js?v=1.0.3"></script>
-<script src="app.js?v=1.0.3"></script>
+<script src="menu.js?v=1.1.0"></script>
+<script src="db.js?v=1.1.0"></script>
+<script src="services.js?v=1.1.0"></script>
+<script src="app.js?v=1.1.0"></script>
 </body>
 </html>

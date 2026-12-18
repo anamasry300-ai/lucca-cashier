@@ -431,6 +431,105 @@
         toast('تم تنزيل النسخة الاحتياطية', 'ok');
     }
 
+    // ================== داشبورد المنيو ==================
+    let menuEditingId = null;
+
+    async function renderMenuAdmin() {
+        const cats = await S.menu.categories();
+        const products = await S.menu.products();
+        const q = ($('#menuSearch').value || '').trim();
+        const catById = {};
+        cats.forEach((c) => { catById[c.id] = c; });
+
+        const list = $('#menuList');
+        list.innerHTML = '';
+        const rows = products
+            .filter((p) => !q || p.name.indexOf(q) !== -1)
+            .sort((a, b) => (a.categoryId || '').localeCompare(b.categoryId || '') || (a.sort || 0) - (b.sort || 0));
+
+        if (!rows.length) {
+            list.appendChild(el('p', 'muted', 'مفيش أصناف مطابقة.'));
+            return;
+        }
+        rows.forEach((p) => {
+            const row = el('div', 'menu-row' + (p.active === false ? ' off' : ''));
+            const info = el('div', 'info');
+            info.appendChild(el('div', 'nm', p.name));
+            const cat = catById[p.categoryId];
+            info.appendChild(el('div', 'meta', (cat ? cat.icon + ' ' + cat.title : p.categoryId) + (p.active === false ? ' — موقوف' : '')));
+            row.appendChild(info);
+            row.appendChild(el('div', 'pr', money(p.price)));
+            const acts = el('div', 'acts');
+            const edit = el('button', 'btn ghost small', '✏️');
+            edit.type = 'button';
+            edit.title = 'تعديل';
+            edit.onclick = () => openProductModal(p);
+            const toggle = el('button', 'btn ghost small', p.active === false ? '↩️' : '⏸️');
+            toggle.type = 'button';
+            toggle.title = p.active === false ? 'إرجاع للبيع' : 'إيقاف البيع';
+            toggle.onclick = async () => {
+                try {
+                    await S.menu.setActive(p.id, p.active === false);
+                    await reloadMenu();
+                    await renderMenuAdmin();
+                    toast(p.active === false ? 'تم إرجاع الصنف للبيع' : 'تم إيقاف الصنف', 'ok');
+                } catch (e) { toast(e.message, 'error'); }
+            };
+            acts.appendChild(edit);
+            acts.appendChild(toggle);
+            row.appendChild(acts);
+            list.appendChild(row);
+        });
+    }
+
+    async function reloadMenu() {
+        state.categories = await S.menu.categories();
+        state.products = await S.menu.products();
+        renderCategories();
+        renderProducts();
+    }
+
+    function openProductModal(product) {
+        menuEditingId = product ? product.id : null;
+        $('#productModalTitle').textContent = product ? 'تعديل صنف' : 'صنف جديد';
+        $('#prodName').value = product ? product.name : '';
+        $('#prodPrice').value = product ? product.price : '';
+        $('#prodActive').checked = product ? product.active !== false : true;
+        const sel = $('#prodCategory');
+        sel.innerHTML = '';
+        state.categories.forEach((c) => {
+            const o = document.createElement('option');
+            o.value = c.id;
+            o.textContent = c.icon + ' ' + c.title;
+            sel.appendChild(o);
+        });
+        if (product) sel.value = product.categoryId;
+        $('#productModal').hidden = false;
+        $('#prodName').focus();
+    }
+
+    async function saveProductFromModal() {
+        const btn = $('#prodSave');
+        btn.disabled = true;
+        try {
+            await S.menu.save({
+                id: menuEditingId,
+                name: $('#prodName').value,
+                price: $('#prodPrice').value,
+                categoryId: $('#prodCategory').value,
+                active: $('#prodActive').checked
+            });
+            $('#productModal').hidden = true;
+            await reloadMenu();
+            await renderMenuAdmin();
+            toast('تم حفظ الصنف ✓', 'ok');
+        } catch (e) {
+            toast(e.message || 'تعذر الحفظ', 'error');
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
     // ================== حالة عامة ==================
     async function refreshPills() {
         const pending = await DB.pendingSync();
@@ -522,6 +621,12 @@
             } catch (e) { toast(e.message, 'error'); }
         };
 
+        $('#btnMenu').onclick = async () => { await renderMenuAdmin(); showScreen('screen-menu'); };
+        $('#btnMenuBack').onclick = () => showScreen('screen-tables');
+        $('#btnAddProduct').onclick = () => openProductModal(null);
+        $('#menuSearch').oninput = () => renderMenuAdmin();
+        $('#prodCancel').onclick = () => { $('#productModal').hidden = true; };
+        $('#prodSave').onclick = saveProductFromModal;
         $('#btnExportCsv').onclick = exportCsv;
         $('#btnExportJson').onclick = exportJson;
         $('#btnBackup').onclick = exportJson;
