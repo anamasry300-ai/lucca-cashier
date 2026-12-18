@@ -975,7 +975,17 @@
         btn.disabled = true;
         try {
             const res = await window.LuccaSync.join({ restaurantCode: code, username: name, pin: pin, deviceName: navigator.userAgent.indexOf('Mobile') !== -1 ? 'موبايل' : 'جهاز' });
-            await A.createUser({ username: name, name: name, pin: pin, role: res.user.role || 'cashier' });
+            if (!(await A.hasUsers())) {
+                const rec = await A.makePinRecord(pin);
+                await window.LuccaDB.saveUser({
+                    id: 'u-' + Date.now().toString(36),
+                    name: name,
+                    role: res.user.role || 'cashier',
+                    active: true,
+                    pin: rec,
+                    createdAt: new Date().toISOString()
+                });
+            }
             const user = await A.login(name, pin);
             await afterLogin(user);
             window.LuccaSync.start();
