@@ -280,16 +280,42 @@ main{padding:20px;max-width:1400px;margin:0 auto}
 #printerStatus.ok{color:var(--ok);font-weight:700}
 #printerStatus.warn{color:var(--danger);font-weight:700}
 
-/* موبايل: أزرار أكبر ومسافات أوسع */
+/* موبايل: شريط علوي مضغوط، أزرار أكبر، مسافات أوسع */
 @media (max-width:640px){
   body{font-size:16px}
   main{padding:14px}
+
+  .topbar{padding:10px 12px;gap:8px;flex-wrap:nowrap;align-items:center}
+  .brand{gap:6px;flex:0 0 auto}
+  .brand .logo{font-size:1.15rem;letter-spacing:3px}
+  .brand .sub{display:none}
+  .topbar-actions{flex:1;flex-wrap:nowrap;overflow-x:auto;gap:6px;scrollbar-width:none;justify-content:flex-end}
+  .topbar-actions::-webkit-scrollbar{display:none}
+  .topbar-actions .btn{min-height:40px;padding:0 12px;font-size:.8rem;border-radius:11px;white-space:nowrap;flex:0 0 auto}
+  .pill{font-size:.7rem;padding:4px 9px;flex:0 0 auto}
+  #syncPill{display:none}
+
+  .section-head{gap:10px;margin-bottom:14px}
+  .section-head h1{font-size:1.2rem}
+  .section-head .btn{min-height:46px;padding:0 14px;font-size:.85rem}
+
+  .kpi-strip{grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
+  .kpi-mini{padding:10px 12px;border-radius:12px}
+  .kpi-mini .lbl{font-size:.7rem}
+  .kpi-mini .val{font-size:1.15rem}
+
   .tables-grid{grid-template-columns:repeat(2,1fr);gap:12px}
-  .table-card{min-height:132px;padding:16px}
+  .table-card{min-height:128px;padding:14px}
   .table-card .num{font-size:2rem}
   .products-grid{grid-template-columns:repeat(2,1fr);gap:10px}
-  .topbar{padding:10px 14px;gap:10px}
-  .topbar-actions .btn{padding:0 14px;font-size:.9rem}
+
+  /* شريط السلة السفلي */
+  .cart-bar{gap:10px;padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+  .cart-bar .info{flex:1 1 auto;min-width:0;text-align:right}
+  .cart-bar .info .l1{font-size:.72rem;opacity:.8;white-space:nowrap}
+  .cart-bar .info .l2{font-size:1.05rem;font-weight:800;white-space:nowrap}
+  .cart-bar .btn{flex:0 0 auto;min-height:50px;padding:0 18px;font-size:.95rem}
+  body.order-open{padding-bottom:104px}
 }
 
 @media print{
