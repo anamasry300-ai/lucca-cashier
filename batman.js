@@ -160,12 +160,14 @@
         const t = String(text || '').trim();
         if (!t) return null;
 
-        if (has(t, KEYWORDS.stock) && (has(t, ['مخزون', 'مكونات', 'مكوّنات', 'ناقص', 'يخلص', 'قرب']))) return 'lowStock';
-        if (has(t, KEYWORDS.margin) && has(t, KEYWORDS.weak)) return 'weakMargins';
-        if (has(t, ['هامش']) && !has(t, KEYWORDS.products)) return 'weakMargins';
-        if (has(t, KEYWORDS.products) && has(t, ['أكثر', 'اكتر', 'الأكثر', 'مبيع', 'مبيعات الأصناف'])) return 'topProducts';
+        // الترتيب مهم: الأخص الأول. "مبيعات" لوحدها مش سؤال عن الأصناف.
+        if (has(t, ['مخزون', 'مكونات', 'مكوّنات', 'ناقص', 'يخلص', 'قرب يخلص'])) return 'lowStock';
+        if (has(t, ['هامش', 'كوست', 'تكلفة']) && has(t, KEYWORDS.weak)) return 'weakMargins';
+        if (has(t, ['هامش']) && !has(t, ['صنف', 'أصناف', 'اصناف'])) return 'weakMargins';
+        if (has(t, ['تكلفة', 'كوست']) && has(t, ['أصناف', 'اصناف'])) return 'weakMargins';
+        if (has(t, ['أكثر', 'اكتر', 'الأكثر', 'اكثر']) || has(t, ['أصناف', 'اصناف', 'صنف'])) return 'topProducts';
         if (has(t, ['متوسط'])) return 'avgTicket';
-        if (has(t, KEYWORDS.cash) || has(t, KEYWORDS.card) || has(t, KEYWORDS.payment)) return 'paymentMix';
+        if (has(t, KEYWORDS.cash) || has(t, KEYWORDS.card) || has(t, ['طريقة الدفع', 'طرق الدفع'])) return 'paymentMix';
         if (has(t, KEYWORDS.sales)) return 'sales';
         return null;
     }
