@@ -1341,7 +1341,7 @@
 
     async function voiceUrl() {
         const saved = await S.settings.get('voiceUrl', '');
-        return saved || 'https://lucca-voice.lucca.workers.dev/voice';
+        return saved || 'https://lucca-voice.lucca-academy.workers.dev/voice';
     }
 
     async function toggleMic() {
