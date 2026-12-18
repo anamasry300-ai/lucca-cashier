@@ -356,7 +356,7 @@
      */
     async function settleOrder(orderId, method, received) {
         const deviceId = await getDeviceId();
-        return run(['orders', 'order_items', 'payments', 'outbox', 'audit', 'settings'], 'readwrite', async (s) => {
+        return run(['orders', 'order_items', 'payments', 'outbox', 'audit', 'settings', 'ingredients', 'recipes', 'stock_moves'], 'readwrite', async (s) => {
             const order = await reqToPromise(s.orders.get(orderId));
             if (!order) throw new Error('الطلب غير موجود');
             if (order.status === 'settled') throw new Error('الطلب متسجل بالفعل');
@@ -398,6 +398,25 @@
 
             s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: order, at: now.toISOString(), synced: 0 });
             s.outbox.put({ id: uid('ob'), entity: 'payments', entityId: payment.id, op: 'upsert', payload: payment, at: now.toISOString(), synced: 0 });
+
+            // خصم المخزون حسب مكوّنات كل صنف (لو الصنف ليه مكوّنات محددة)
+            const recipes = await reqToPromise(s.recipes.getAll());
+            const byProduct = {};
+            recipes.forEach((r) => { byProduct[r.productId] = r; });
+            for (const it of items) {
+                const rec = byProduct[it.productId];
+                if (!rec || !(rec.lines || []).length) continue;
+                for (const line of rec.lines) {
+                    const ing = await reqToPromise(s.ingredients.get(line.ingredientId));
+                    if (!ing) continue;
+                    const used = Number(line.qty || 0) * Number(it.qty || 0);
+                    if (!used) continue;
+                    ing.stock = Math.max(0, Number(ing.stock || 0) - used);
+                    s.ingredients.put(ing);
+                    s.stock_moves.put({ id: uid('mv'), ingredientId: ing.id, qty: -used, type: 'sale', ref: orderId, at: now.toISOString(), day: dayKey(now) });
+                    s.outbox.put({ id: uid('ob'), entity: 'ingredients', entityId: ing.id, op: 'upsert', payload: ing, at: now.toISOString(), synced: 0 });
+                }
+            }
             s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'order.settle', orderId: orderId, detail: method + ' ' + total, by: actor() });
 
             return { order: order, payment: payment, items: items };
