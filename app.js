@@ -346,7 +346,7 @@
         if (!order) return;
         if (!(order.items || []).length) { toast('ضيف أصناف الأول', 'error'); return; }
         const remaining = payRemaining();
-        state.pay = { method: null, received: null, orderId: order.id, amount: remaining };
+        state.pay = { method: null, received: null, orderId: order.id, amount: remaining, receivedTouched: false };
         $('#payTotal').textContent = money(order.total);
         const paidLine = $('#payPaidLine');
         if (order.paidTotal > 0) {
@@ -382,7 +382,12 @@
             btn.textContent = rest > 0 ? 'تسجيل دفعة جزئية' : 'تأكيد الدفع';
             btn.disabled = !(amount > 0);
         }
-        if (state.pay.method === 'cash') updateChange();
+        if (state.pay.method === 'cash') {
+            if (!state.pay.receivedTouched) {
+                $('#cashReceived').value = String(amount);
+            }
+            updateChange();
+        }
     }
 
     function chooseMethod(method) {
@@ -396,6 +401,7 @@
         if (cash) {
             const amount = S.num.parse($('#payAmount').value || 0);
             $('#cashReceived').value = String(amount);
+            state.pay.receivedTouched = false;
             updateChange();
             $('#cashReceived').focus();
         }
@@ -1033,7 +1039,7 @@
         document.querySelectorAll('.pay-method').forEach((b) => {
             b.onclick = () => chooseMethod(b.dataset.method);
         });
-        $('#cashReceived').oninput = updateChange;
+        $('#cashReceived').oninput = () => { if (state.pay) state.pay.receivedTouched = true; updateChange(); };
         $('#payAmount').oninput = updatePayAmount;
         $('#payConfirm').onclick = confirmPay;
         $('#btnThermalPrint').onclick = () => thermalPrint(state.lastReceipt);
