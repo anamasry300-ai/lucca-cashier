@@ -13,7 +13,7 @@
     'use strict';
 
     const DB_NAME = 'lucca_cashier';
-    const DB_VERSION = 4;
+    const DB_VERSION = 5;
     let upgradeFrom = 0;   // لو الداتابيز اتحدّثت من إصدار قديم، بناخد نسخة أمان بعد الفتح
 
     const STORE_DEFS = [
@@ -32,6 +32,7 @@
         { name: 'payments', keyPath: 'id', indexes: [['orderId', 'orderId'], ['day', 'day'], ['method', 'method']] },
         { name: 'shifts', keyPath: 'id', indexes: [['openedAt', 'openedAt']] },
         { name: 'outbox', keyPath: 'id', indexes: [['synced', 'synced']] },
+        { name: 'stocktakes', keyPath: 'id', indexes: [['day', 'day']] },
         { name: 'snapshots', keyPath: 'id' },
         { name: 'audit', keyPath: 'id', indexes: [['at', 'at']] },
         { name: 'voice_queue', keyPath: 'id', indexes: [['at', 'at']] }
@@ -1472,6 +1473,67 @@
         return true;
     }
 
+    // ---------- الجرد ----------
+    /**
+     * جرد فعلي: بيسجّل المعدود مقابل المتوقع، وبيظبط المخزون على المعدود،
+     * وكل فرق بيتسجل حركة مخزون من نوع stocktake.
+     */
+    async function applyStocktake({ note, rows }) {
+        const startMin = await businessStartMinutes();
+        const day = businessDayKeyOf(null, startMin);
+        const list = Array.isArray(rows) ? rows : [];
+        if (!list.length) throw new Error('مفيش أصناف في الجرد');
+        const deviceId = await getDeviceId();
+        return run(['stocktakes', 'ingredients', 'stock_moves', 'outbox', 'audit', 'settings'], 'readwrite', async (s) => {
+            const now = new Date();
+            const seqRow = await reqToPromise(s.settings.get('stocktakeSeq'));
+            const seq = (seqRow ? seqRow.value : 0) + 1;
+            s.settings.put({ key: 'stocktakeSeq', value: seq });
+            const id = 'st-' + day.replace(/-/g, '') + '-' + String(seq).padStart(3, '0');
+            const out = [];
+            for (const row of list) {
+                const ing = await reqToPromise(s.ingredients.get(row.ingredientId));
+                if (!ing) continue;
+                const expected = Math.round((Number(ing.stock) || 0) * 1000) / 1000;
+                const counted = Math.round((Number(row.counted) || 0) * 1000) / 1000;
+                const diff = Math.round((counted - expected) * 1000) / 1000;
+                out.push({ ingredientId: ing.id, name: ing.name, unit: ing.unit, expected: expected, counted: counted, diff: diff, cost: Number(ing.cost) || 0 });
+                if (!diff) continue;
+                ing.stock = counted;
+                s.ingredients.put(ing);
+                s.stock_moves.put({ id: uid('mv'), ingredientId: ing.id, qty: diff, type: 'stocktake', ref: id, at: now.toISOString(), day: day, by: actor() });
+                s.outbox.put({ id: uid('ob'), entity: 'ingredients', entityId: ing.id, op: 'upsert', payload: ing, at: now.toISOString(), synced: 0 });
+            }
+            const diffValue = Math.round(out.reduce((a, r) => a + (r.diff * (r.cost || 0)), 0) * 100) / 100;
+            const record = {
+                id: id,
+                day: day,
+                at: now.toISOString(),
+                by: actor(),
+                note: String(note || '').slice(0, 200),
+                rows: out,
+                totals: { items: out.length, withDiff: out.filter((r) => r.diff).length, diffValue: diffValue }
+            };
+            s.stocktakes.put(record);
+            s.outbox.put({ id: uid('ob'), entity: 'stocktakes', entityId: id, op: 'upsert', payload: record, at: now.toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'stock.take', orderId: id, detail: out.length + ' صنف · فرق ' + diffValue + ' ج.م', by: actor() });
+            return record;
+        });
+    }
+
+    async function listStocktakes(limit) {
+        const db = await openDb();
+        const tx = db.transaction('stocktakes', 'readonly');
+        const all = await reqToPromise(tx.objectStore('stocktakes').getAll());
+        return all.sort((a, b) => String(b.at || '').localeCompare(String(a.at || ''))).slice(0, limit || 30);
+    }
+
+    async function getStocktake(id) {
+        const db = await openDb();
+        const tx = db.transaction('stocktakes', 'readonly');
+        return reqToPromise(tx.objectStore('stocktakes').get(id));
+    }
+
     async function getSnapshot(id) {
         const db = await openDb();
         const tx = db.transaction('snapshots', 'readonly');
@@ -1580,6 +1642,9 @@
         autoSnapshot,
         listSnapshots,
         getSnapshot,
+        applyStocktake,
+        listStocktakes,
+        getStocktake,
         pendingSync,
         markSynced,
         syncBatch

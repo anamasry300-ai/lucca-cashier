@@ -290,3 +290,28 @@ test('كل خصم بيتسجل في سجل التدقيق', async () => {
   const audit = await window.LuccaDB.listAudit ? await window.LuccaDB.listAudit(50) : null;
   if (audit) assert.ok(audit.some((a) => a.action === 'order.discount'), 'فيه سطر خصم في السجل');
 });
+
+// ===== الجرد =====
+test('الجرد بيظبط المخزون على المعدود ويسجل الفروق', async () => {
+  const S = window.LuccaServices;
+  const ing = await S.inventory.save({ name: 'بن جرد', unit: 'كجم', cost: 400, minStock: 1 });
+  await S.inventory.adjust(ing.id, 10, 'رصيد افتتاحي');
+  const rec = await S.inventory.stocktake({ note: 'جرد تجربة', rows: [{ ingredientId: ing.id, counted: 7.5 }] });
+  assert.equal(rec.totals.items, 1);
+  assert.equal(rec.totals.withDiff, 1);
+  assert.equal(rec.rows[0].expected, 10);
+  assert.equal(rec.rows[0].counted, 7.5);
+  assert.equal(rec.rows[0].diff, -2.5);
+  assert.equal(rec.totals.diffValue, -1000);
+  const fresh = (await S.inventory.list()).find((r) => r.id === ing.id);
+  assert.equal(fresh.stock, 7.5, 'المخزون بقى المعدود');
+  const list = await S.inventory.stocktakes(5);
+  assert.equal(list[0].id, rec.id);
+});
+
+test('الجرد بيرفض كمية سالبة أو جرد فاضي', async () => {
+  const S = window.LuccaServices;
+  const ing = await S.inventory.save({ name: 'سكر جرد', unit: 'كجم', cost: 30, minStock: 1 });
+  await assert.rejects(() => S.inventory.stocktake({ rows: [] }), /صنف واحد/);
+  await assert.rejects(() => S.inventory.stocktake({ rows: [{ ingredientId: ing.id, counted: -1 }] }), /بالسالب/);
+});

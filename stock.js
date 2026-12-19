@@ -143,6 +143,153 @@
     }
 
     // ================= المشتريات =================
+    // ================== الجرد ==================
+    let countDraft = {};   // ingredientId -> القيمة المكتوبة
+
+    async function renderCount(root) {
+        const rows = await S.inventory.list();
+        const card = el('div', 'list-card');
+        const head = el('div');
+        head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;';
+        head.appendChild(el('h2', null, 'جرد فعلي (' + rows.length + ' مكوّن)'));
+        card.appendChild(head);
+        card.appendChild(el('p', 'muted', 'اكتب الكمية اللي عدّيتها فعليًا جنب كل مكوّن. اللي تسيبه فاضي مش هيتغير. عند الحفظ المخزون بيظبط على المعدود، وكل فرق بيتسجل حركة "جرد" باسمك.'));
+        if (!rows.length) {
+            card.appendChild(el('p', 'muted', 'مفيش مكوّنات لسه — ضيفها من تبويب المخزون الأول.'));
+            root.appendChild(card);
+            return;
+        }
+
+        const list = el('div', 'count-list');
+        rows.forEach((r) => {
+            const line = el('div', 'count-row');
+            const info = el('div', 'count-info');
+            info.appendChild(el('div', 'count-name', r.name));
+            info.appendChild(el('div', 'count-expected', 'المتوقع: ' + F.number(r.stock || 0) + ' ' + r.unit));
+            line.appendChild(info);
+
+            const input = document.createElement('input');
+            input.type = 'number';
+            input.step = '0.001';
+            input.inputMode = 'decimal';
+            input.className = 'count-input';
+            input.placeholder = 'المعدود';
+            input.value = countDraft[r.id] != null ? countDraft[r.id] : '';
+            const diffEl = el('div', 'count-diff');
+            const paint = () => {
+                const raw = input.value;
+                if (raw === '') { diffEl.textContent = ''; diffEl.className = 'count-diff'; return; }
+                const diff = Math.round((Number(raw) - Number(r.stock || 0)) * 1000) / 1000;
+                diffEl.textContent = (diff > 0 ? '+' : '') + F.number(diff) + ' ' + r.unit;
+                diffEl.className = 'count-diff' + (diff > 0 ? ' up' : diff < 0 ? ' down' : ' zero');
+            };
+            input.oninput = () => { countDraft[r.id] = input.value; paint(); };
+            paint();
+            line.appendChild(input);
+            line.appendChild(diffEl);
+            list.appendChild(line);
+        });
+        card.appendChild(list);
+
+        const note = document.createElement('input');
+        note.type = 'text';
+        note.id = 'stocktakeNote';
+        note.placeholder = 'ملاحظة (اختياري) — مثال: جرد آخر اليوم';
+        note.className = 'count-note';
+        card.appendChild(note);
+
+        const actions = el('div', 'row-actions');
+        const save = el('button', 'btn', '✅ حفظ الجرد');
+        save.type = 'button';
+        save.onclick = async () => {
+            const payload = Object.keys(countDraft).filter((k) => countDraft[k] !== '').map((k) => ({ ingredientId: k, counted: countDraft[k] }));
+            if (!payload.length) { toast('اكتب كمية معدودة لصنف واحد على الأقل', 'error'); return; }
+            if (!confirm('حفظ الجرد وتظبيط المخزون على ' + payload.length + ' صنف؟')) return;
+            try {
+                const rec = await S.inventory.stocktake({ note: note.value, rows: payload });
+                countDraft = {};
+                toast('تم حفظ الجرد ' + rec.id + ' — فرق ' + money(rec.totals.diffValue), 'ok');
+                await renderStock(root);
+            } catch (e) { toast(e.message || 'تعذر الحفظ', 'error'); }
+        };
+        const clear = el('button', 'btn ghost', 'مسح المكتوب');
+        clear.type = 'button';
+        clear.onclick = () => { countDraft = {}; renderStock(root); };
+        actions.appendChild(save); actions.appendChild(clear);
+        card.appendChild(actions);
+        root.appendChild(card);
+
+        // سجل الجردات
+        const history = await S.inventory.stocktakes(20);
+        const histCard = el('div', 'list-card');
+        histCard.appendChild(el('h2', null, 'جردات محفوظة (' + history.length + ')'));
+        if (!history.length) histCard.appendChild(el('p', 'muted', 'لسه مفيش جرد محفوظ.'));
+        history.forEach((h) => {
+            const row = el('div', 'list-row');
+            const left = el('div');
+            left.appendChild(el('div', 'strong', h.id));
+            left.appendChild(el('div', 'muted', F.day(h.day) + ' · ' + F.number(h.totals.items) + ' صنف · ' + (h.totals.withDiff ? F.number(h.totals.withDiff) + ' بفروق' : 'مطابق')));
+            row.appendChild(left);
+            const right = el('div');
+            right.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap';
+            const val = el('b', null, (h.totals.diffValue > 0 ? '+' : '') + money(h.totals.diffValue));
+            val.className = h.totals.diffValue < 0 ? 'danger' : '';
+            right.appendChild(val);
+            const open = el('button', 'btn small ghost', 'تفاصيل');
+            open.type = 'button';
+            open.onclick = () => showStocktake(h);
+            right.appendChild(open);
+            const csv = el('button', 'btn small ghost', 'CSV');
+            csv.type = 'button';
+            csv.onclick = () => downloadStocktakeCsv(h);
+            right.appendChild(csv);
+            row.appendChild(right);
+            histCard.appendChild(row);
+        });
+        root.appendChild(histCard);
+    }
+
+    function showStocktake(h) {
+        const modal = el('div', 'modal');
+        const card = el('div', 'modal-card');
+        card.appendChild(el('h2', null, 'جرد ' + h.id));
+        card.appendChild(el('p', 'muted', F.day(h.day) + (h.note ? ' · ' + h.note : '')));
+        const table = el('div', 'count-list');
+        (h.rows || []).forEach((r) => {
+            const line = el('div', 'count-row');
+            const info = el('div', 'count-info');
+            info.appendChild(el('div', 'count-name', r.name));
+            info.appendChild(el('div', 'count-expected', 'متوقع ' + F.number(r.expected) + ' · معدود ' + F.number(r.counted) + ' ' + r.unit));
+            line.appendChild(info);
+            const diff = el('div', 'count-diff' + (r.diff > 0 ? ' up' : r.diff < 0 ? ' down' : ' zero'), (r.diff > 0 ? '+' : '') + F.number(r.diff));
+            line.appendChild(diff);
+            table.appendChild(line);
+        });
+        card.appendChild(table);
+        card.appendChild(el('p', 'muted', 'قيمة الفرق: ' + money(h.totals.diffValue)));
+        const actions = el('div', 'modal-actions');
+        const close = el('button', 'btn', 'رجوع');
+        close.type = 'button';
+        close.onclick = () => modal.remove();
+        actions.appendChild(close);
+        card.appendChild(actions);
+        modal.appendChild(card);
+        document.body.appendChild(modal);
+    }
+
+    function downloadStocktakeCsv(h) {
+        const lines = [['الصنف', 'الوحدة', 'المتوقع', 'المعدود', 'الفرق', 'التكلفة/وحدة', 'قيمة الفرق']];
+        (h.rows || []).forEach((r) => lines.push([r.name, r.unit, r.expected, r.counted, r.diff, r.cost || 0, Math.round(r.diff * (r.cost || 0) * 100) / 100]));
+        lines.push(['', '', '', '', '', 'الإجمالي', h.totals.diffValue]);
+        const csv = '\uFEFF' + lines.map((row) => row.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'lucca-stocktake-' + h.id + '.csv';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }
+
     async function renderPurchases(root) {
         const [items, purchases] = await Promise.all([S.inventory.list(), S.purchases.list(30)]);
 
@@ -500,7 +647,7 @@
     async function renderStock(root) {
         root.innerHTML = '';
         const tabs = el('div', 'cat-tabs');
-        [['inv', '📦 المخزون'], ['pur', '🧾 المشتريات'], ['cost', '🧮 الكوست']].forEach(([id, label]) => {
+        [['inv', '📦 المخزون'], ['count', '📋 الجرد'], ['pur', '🧾 المشتريات'], ['cost', '🧮 الكوست']].forEach(([id, label]) => {
             const b = el('button', 'cat-tab' + (currentTab === id ? ' active' : ''), label);
             b.type = 'button';
             b.onclick = () => { currentTab = id; renderStock(root); };
@@ -510,6 +657,7 @@
 
         try {
             if (currentTab === 'inv') await renderInventory(root);
+            else if (currentTab === 'count') await renderCount(root);
             else if (currentTab === 'pur') await renderPurchases(root);
             else await renderCosts(root);
         } catch (e) {

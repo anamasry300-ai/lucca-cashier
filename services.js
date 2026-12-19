@@ -516,7 +516,22 @@
             guardLogin();
             const rows = await Repo.listIngredients();
             return rows.filter((r) => Number(r.stock || 0) <= Number(r.minStock || 0));
-        }
+        },
+
+        /** جرد فعلي: بيتطلب مدير، وبيظبط المخزون على المعدود. */
+        async stocktake({ note, rows }) {
+            guardManager();
+            const list = (rows || []).filter((r) => r && r.ingredientId && r.counted !== '' && r.counted != null && isFinite(Number(r.counted)));
+            if (!list.length) fail('اكتب الكمية المعدودة لصنف واحد على الأقل');
+            for (const r of list) {
+                if (Number(r.counted) < 0) fail('الكمية المعدودة مش ممكن تكون بالسالب');
+            }
+            return Repo.applyStocktake({ note: note, rows: list.map((r) => ({ ingredientId: r.ingredientId, counted: Number(r.counted) })) });
+        },
+
+        async stocktakes(limit) { guardManager(); return Repo.listStocktakes(limit); },
+
+        async stocktakeById(id) { guardManager(); return Repo.getStocktake(id); }
     };
 
     const PurchaseService = {
