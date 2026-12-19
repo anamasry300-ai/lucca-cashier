@@ -215,3 +215,78 @@ test('خصم مع دفع جزئي: المتبقي بيتحسب من الإجما
   assert.equal(cur.total, 30);
   assert.equal(cur.paidTotal, 30);
 });
+
+// ===== ملاحظات المراجعة المستقلة على v2.9.4 =====
+test('فاتورة الخصم: المجموع الفرعي قبل خصم الأصناف والسطور بتجمع للإجمالي', async () => {
+  const S = window.LuccaServices;
+  const prods = await S.menu.products();
+  const o = await S.order.openForType('takeaway');
+  await S.order.addProduct(o.id, prods[0], null);
+  let cur = await S.order.get(o.id);
+  await S.order.setItemDiscount(o.id, cur.items[0].id, { type: 'amount', value: 20 });
+  await S.order.setDiscount(o.id, { type: 'percent', value: 10 });
+  cur = await S.order.get(o.id);
+  const html = globalThis.LuccaReceipt ? globalThis.LuccaReceipt.html({ order: cur, items: cur.items }) : null;
+  // ٨٠ − ٢٠ = ٦٠، خصم ١٠٪ = ٦، الإجمالي ٥٤
+  assert.equal(cur.grossSubtotal, prods[0].price);
+  assert.equal(cur.subtotal, prods[0].price - 20);
+  assert.equal(cur.discount, Math.round((prods[0].price - 20) * 10) / 100);
+  assert.equal(cur.total, prods[0].price - 20 - cur.discount);
+  if (html) {
+    assert.match(html, new RegExp('المجموع الفرعي</span><bdi>' + prods[0].price));
+    assert.match(html, /خصم أصناف<\/span><bdi>−20/);
+  }
+});
+
+test('خصم الصنف بالنسبة بيتحرك مع الكمية', async () => {
+  const S = window.LuccaServices;
+  const prods = await S.menu.products();
+  const o = await S.order.openForType('delivery');
+  await S.order.addProduct(o.id, prods[0], null);
+  let cur = await S.order.get(o.id);
+  await S.order.setItemDiscount(o.id, cur.items[0].id, { type: 'percent', value: 10 });
+  cur = await S.order.get(o.id);
+  const one = cur.items[0].discount;
+  await S.order.changeQty(o.id, cur.items[0].id, +1);
+  cur = await S.order.get(o.id);
+  assert.equal(cur.items[0].discount, Math.round(one * 2 * 100) / 100, 'الخصم بيتضاعف مع الكمية');
+  assert.equal(cur.subtotal, prods[0].price * 2 - Math.round(one * 2 * 100) / 100);
+});
+
+test('ممنوع إلغاء صنف ينزّل الإجمالي تحت المدفوع', async () => {
+  const S = window.LuccaServices;
+  const prods = await S.menu.products();
+  const o = await S.order.openForType('takeaway');
+  await S.order.addProduct(o.id, prods[0], null);
+  await S.order.addProduct(o.id, prods[0], null);
+  await S.order.pay(o.id, 'cash', 100, null); // دفعة جزئية أكبر من قيمة الصنف الواحد
+  const cur = await S.order.get(o.id);
+  await assert.rejects(() => S.order.changeQty(o.id, cur.items[0].id, -1), /استرداد|مينفعش/);
+});
+
+test('استرداد جزئي بيفتح الباقي للتحصيل من جديد', async () => {
+  const S = window.LuccaServices;
+  const prods = await S.menu.products();
+  const o = await S.order.openForType('takeaway');
+  await S.order.addProduct(o.id, prods[0], null);
+  const total = (await S.order.get(o.id)).total;
+  await S.order.pay(o.id, 'cash', total, null);
+  await S.order.refund(o.id, 10, 'cash', 'تجربة استرداد جزئي');
+  let cur = await S.order.get(o.id);
+  assert.equal(cur.status, 'open', 'الباقي لسه على الطلب');
+  assert.equal(cur.paidTotal, total - 10);
+  await S.order.pay(o.id, 'cash', 10, null);
+  cur = await S.order.get(o.id);
+  assert.equal(cur.status, 'settled');
+  assert.equal(cur.paidTotal, total);
+});
+
+test('كل خصم بيتسجل في سجل التدقيق', async () => {
+  const S = window.LuccaServices;
+  const prods = await S.menu.products();
+  const o = await S.order.openForType('delivery');
+  await S.order.addProduct(o.id, prods[0], null);
+  await S.order.setDiscount(o.id, { type: 'amount', value: 5 });
+  const audit = await window.LuccaDB.listAudit ? await window.LuccaDB.listAudit(50) : null;
+  if (audit) assert.ok(audit.some((a) => a.action === 'order.discount'), 'فيه سطر خصم في السجل');
+});

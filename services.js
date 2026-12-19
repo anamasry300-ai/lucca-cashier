@@ -151,6 +151,7 @@
             if (value < 0) fail('الخصم غير صالح');
             if (type === 'percent' && value > 100) fail('النسبة لازم تكون من 0 لـ 100');
             if (type === 'amount' && value > (order.subtotal || 0)) fail('الخصم أكبر من إجمالي الطلب');
+            await guardCashierDiscount(type === 'percent' ? (order.subtotal || 0) * value / 100 : value, order.subtotal || 0);
             await Repo.setDiscount(orderId, { type: type, value: value });
             return Repo.getOrder(orderId);
         },
@@ -164,6 +165,9 @@
             const value = Number(input && input.value != null ? input.value : input) || 0;
             if (value < 0) fail('الخصم غير صالح');
             if (type === 'percent' && value > 100) fail('النسبة لازم تكون من 0 لـ 100');
+            const item = (order.items || []).find((x) => x.id === itemId);
+            const line = item ? (Number(item.price) || 0) * (Number(item.qty) || 0) : 0;
+            await guardCashierDiscount(type === 'percent' ? line * value / 100 : value, order.subtotal || 0);
             await Repo.setItemDiscount(orderId, itemId, { type: type, value: value });
             return Repo.getOrder(orderId);
         },
@@ -265,6 +269,18 @@
     function guardManager() {
         if (!Auth) fail('نظام الدخول مش محمّل');
         return Auth.requireManager();
+    }
+
+    /** الكاشير عنده حد خصم (افتراضي ١٠٪ من إجمالي الطلب) — فوقه محتاج مشرف. */
+    async function guardCashierDiscount(amount, subtotal) {
+        const who = Auth && Auth.role ? Auth.role() : 'manager';
+        if (who !== 'cashier') return true;
+        const limitPct = Number(await Repo.getSetting('cashierMaxDiscountPct', 10)) || 10;
+        const cap = Math.round((Number(subtotal) || 0) * limitPct) / 100;
+        if (Number(amount) > cap + 0.001) {
+            fail('الخصم فوق الحد المسموح للكاشير (' + limitPct + '%) — محتاج مشرف أو مدير');
+        }
+        return true;
     }
 
     function guardSupervisor() {

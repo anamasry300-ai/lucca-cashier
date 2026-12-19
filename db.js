@@ -300,11 +300,15 @@
         return run(['orders', 'order_items', 'payments', 'outbox', 'audit', 'settings', 'ingredients', 'recipes', 'stock_moves'], 'readwrite', async (s) => {
             const order = await reqToPromise(s.orders.get(orderId));
             if (!order) throw new Error('الطلب غير موجود');
-            if (order.status === 'settled') throw new Error('الطلب متسجل بالكامل — مينفعش يتحصل تاني');
-            if (order.status !== 'open') throw new Error('الطلب مش مفتوح للتحصيل');
-
             const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
             if (!items.length) throw new Error('مفيش أصناف في الطلب');
+            // طلب متحصل عليه بالكامل ممنوع، لكن لو اتعمل استرداد جزئي وفيه متبقي بيتحصل عادي
+            if (order.status === 'settled') {
+                const totalNow = Math.max(0, Number(order.total) || 0);
+                const paidNow = Math.round((Number(order.paidTotal) || 0) * 100) / 100;
+                if (paidNow >= totalNow - 0.001) throw new Error('الطلب متسجل بالكامل — مينفعش يتحصل تاني');
+                order.status = 'open';
+            } else if (order.status !== 'open') throw new Error('الطلب مش مفتوح للتحصيل');
 
             const total = Math.max(0, Number(order.total) || 0);
             const recorded = await reqToPromise(s.payments.index('orderId').getAll(orderId));
@@ -441,6 +445,9 @@
                 order.status = 'refunded';
                 order.refundedAt = now.toISOString();
                 order.refundedBy = actor();
+            } else if ((Number(order.total) || 0) - order.paidTotal > 0.001) {
+                // استرداد جزئي: الباقي لسه على الطلب وممكن يتحصل تاني
+                order.status = 'open';
             }
             s.orders.put(order);
 
@@ -478,8 +485,13 @@
         let gross = 0;
         let itemDiscount = 0;
         (items || []).forEach((it) => {
-            const line = (Number(it.price) || 0) * (Number(it.qty) || 0);
-            const d = Math.max(0, Math.min(Number(it.discount) || 0, line));
+            const line = Math.round((Number(it.price) || 0) * (Number(it.qty) || 0) * 100) / 100;
+            // خصم الصنف بالنscبة بيتحسب من الكمية الحالية، مش رقم ثابت وقت الإدخال
+            const stored = Number(it.discount) || 0;
+            const raw = it.discountType === 'percent'
+                ? (line * Math.min(Number(it.discountValue) || 0, 100)) / 100
+                : stored;
+            const d = Math.max(0, Math.min(Math.round(raw * 100) / 100, line));
             gross += line;
             itemDiscount += d;
         });
@@ -503,6 +515,16 @@
         const order = await reqToPromise(s.orders.get(orderId));
         if (!order) throw new Error('الطلب غير موجود');
         const t = lineTotals(items);
+        // نثبّت مبلغ خصم الصنف المحسوب عشان الفاتورة والتقرير يقرأوا نفس الرقم
+        items.forEach((it) => {
+            if (it.discountType !== 'percent') return;
+            const line = Math.round((Number(it.price) || 0) * (Number(it.qty) || 0) * 100) / 100;
+            const amount = Math.round(Math.min((line * Math.min(Number(it.discountValue) || 0, 100)) / 100, line) * 100) / 100;
+            if (Math.abs((Number(it.discount) || 0) - amount) > 0.001) {
+                it.discount = amount;
+                s.order_items.put(it);
+            }
+        });
         order.grossSubtotal = t.gross;
         order.itemDiscount = t.itemDiscount;
         order.subtotal = t.subtotal;
@@ -546,6 +568,18 @@
             const item = await reqToPromise(s.order_items.get(itemId));
             if (!item) throw new Error('الصنف غير موجود');
             const qty = (item.qty || 0) + delta;
+            // ممنوع الإجمالي ينزل تحت المدفوع — لازم استرداد الفرق الأول
+            const orderNow = await reqToPromise(s.orders.get(orderId));
+            if (orderNow && (Number(orderNow.paidTotal) || 0) > 0 && delta < 0) {
+                const all = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
+                const next = all.map((it) => (it.id === itemId ? Object.assign({}, it, { qty: Math.max(0, qty) }) : it)).filter((it) => (Number(it.qty) || 0) > 0);
+                const t = lineTotals(next);
+                const nextTotal = Math.max(0, Math.round((t.subtotal - discountAmount(orderNow, t.subtotal)) * 100) / 100);
+                const paid = Math.round((Number(orderNow.paidTotal) || 0) * 100) / 100;
+                if (paid > nextTotal + 0.001) {
+                    throw new Error('مينفعش تلغي الصنف — المدفوع (' + paid + ' ج.م) أكبر من الإجمالي الجديد (' + nextTotal + ' ج.م). اعمل استرداد الفرق الأول.');
+                }
+            }
             const now = new Date().toISOString();
             if (qty <= 0) {
                 s.order_items.delete(itemId);
@@ -564,7 +598,7 @@
     /** خصم الطلب: {type:'amount'|'percent', value} أو رقم (مبلغ) للتوافق. */
     async function setDiscount(orderId, input) {
         // لازم order_items في نطاق المعاملة لأن recalcOrder بيقرأ بنود الطلب
-        return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
+        return run(['orders', 'order_items', 'outbox', 'audit'], 'readwrite', async (s) => {
             const order = await reqToPromise(s.orders.get(orderId));
             if (!order) throw new Error('الطلب غير موجود');
             if (order.status !== 'open') throw new Error('الطلب مقفول');
@@ -586,6 +620,7 @@
             order.discount = amount;
             s.orders.put(order);
             const updated = await recalcOrder(s, orderId);
+            s.audit.put({ id: uid('au'), at: new Date().toISOString(), action: 'order.discount', orderId: orderId, detail: type + ' ' + value + ' = ' + amount + ' ج.م · ' + order.orderNumber, by: actor() });
             s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: new Date().toISOString(), synced: 0 });
             return updated;
         });
@@ -593,7 +628,7 @@
 
     /** خصم على صنف واحد: {type:'amount'|'percent', value} أو رقم (مبلغ) للتوافق. */
     async function setItemDiscount(orderId, itemId, input) {
-        return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
+        return run(['orders', 'order_items', 'outbox', 'audit'], 'readwrite', async (s) => {
             const order = await reqToPromise(s.orders.get(orderId));
             if (!order) throw new Error('الطلب غير موجود');
             if (order.status !== 'open') throw new Error('الطلب مقفول');
@@ -617,6 +652,7 @@
             item.discountValue = value;
             item.discount = amount;
             s.order_items.put(item);
+            s.audit.put({ id: uid('au'), at: new Date().toISOString(), action: 'order.item_discount', orderId: orderId, detail: type + ' ' + value + ' = ' + amount + ' ج.م · ' + item.name, by: actor() });
             s.outbox.put({ id: uid('ob'), entity: 'order_items', entityId: item.id, op: 'upsert', payload: item, at: new Date().toISOString(), synced: 0 });
             const updated = await recalcOrder(s, orderId);
             s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: new Date().toISOString(), synced: 0 });

@@ -928,7 +928,7 @@
         } else {
             r.orders.slice(0, 60).forEach((o) => {
                 const row = el('div', 'list-row');
-                const st = o.status === 'settled' ? 'مدفوع' : o.status === 'void' ? 'ملغي' : 'مفتوح';
+                const st = o.status === 'settled' ? 'مدفوع' : o.status === 'void' ? 'ملغي' : o.status === 'refunded' ? 'مسترجع' : 'مفتوح';
                 const who = (o.settledBy && o.settledBy.name) ? (' · ' + o.settledBy.name) : ((o.openedBy && o.openedBy.name) ? (' · ' + o.openedBy.name) : '');
                 row.appendChild(el('span', null, o.orderNumber + ' — ' + (o.tableId != null ? ('طاولة ' + o.tableId) : o.type) + ' — ' + st + who));
                 const right = el('span');
@@ -1172,7 +1172,7 @@
     function applyRole() {
         const isManager = A.isManager();
         const isSupervisor = A.isSupervisor ? A.isSupervisor() : isManager;
-        ['#btnMenu', '#btnUsers', '#btnStock', '#btnBatman'].forEach((sel) => {
+        ['#btnMenu', '#btnUsers', '#btnStock', '#btnBatman', '#btnSettings'].forEach((sel) => {
             const b = $(sel);
             if (b) b.classList.toggle('role-hide', !isManager);
         });
@@ -1409,7 +1409,7 @@
             // بوابة الدخول: أول تشغيل = إنشاء مدير، بعدها جلسة محفوظة أو كود
             if (!(await A.hasUsers())) { showAuth('setup'); return; }
             if (await S.security.isLockdown()) { showLockdown(); return; }
-            const resumed = A.resume();
+            const resumed = A.resumeVerified ? await A.resumeVerified() : A.resume();
             if (!resumed) { showAuth('login'); return; }
             hideAuth();
             applyRole();
@@ -1498,6 +1498,8 @@
             const pane = document.querySelector('.cart-pane');
             if (pane) { pane.classList.add('mobile-open'); const di = $('#discountInput'); if (di) di.focus(); }
         };
+        const cartClose = $('#btnCartClose');
+        if (cartClose) cartClose.onclick = () => { const pane = document.querySelector('.cart-pane'); if (pane) pane.classList.remove('mobile-open'); };
         const cartSheet = $('#btnCartSheet');
         if (cartSheet) cartSheet.onclick = () => {
             const pane = document.querySelector('.cart-pane');

@@ -230,6 +230,22 @@
         return current;
     }
 
+    /**
+     * استئناف الجلسة مع التحقق من الدور في قاعدة البيانات — عشان تعديل
+     * localStorage ما يقدرش يرفّع دور حد لكاشير/مدير.
+     */
+    async function resumeVerified() {
+        const s = loadSession();
+        if (!s) return null;
+        if (isIdleExpired()) { logout(); return null; }
+        const user = await Repo.getUser(s.userId);
+        if (!user || user.active === false) { logout(); return null; }
+        current = { userId: user.id, name: user.name, role: user.role, at: s.at };
+        saveSession(current);
+        startIdleWatch();
+        return current;
+    }
+
     function startIdleWatch() {
         if (idleTimer) clearInterval(idleTimer);
         idleTimer = setInterval(() => {
@@ -255,6 +271,7 @@
         logout,
         refreshRole,
         resume,
+        resumeVerified,
         currentUser,
         role,
         isManager,
