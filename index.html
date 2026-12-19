@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.9.5">
+<link rel="stylesheet" href="app.css?v=2.9.6">
 </head>
 <body>
 
@@ -269,6 +269,7 @@
             <p class="muted">نسخة كاملة من كل البيانات (أوردرات، مدفوعات، منيو، إعدادات).</p>
             <div class="row-actions">
                 <button class="btn" id="btnBackup" type="button">⬇️ تنزيل نسخة الآن</button>
+                <button class="btn ghost" id="btnBackupDaily" type="button">🗂️ تنزيل آخر نسخة تلقائية</button>
                 <button class="btn ghost" id="btnRestore" type="button">⬆️ استعادة من ملف</button>
                 <input type="file" id="restoreFile" accept="application/json,.json" hidden>
             </div>
@@ -295,6 +296,16 @@
             </details>
             <p class="muted" id="printerStatus">الطابعة: غير متوصلة</p>
             <p class="muted">الطباعة الحرارية مباشرة على الطابعة (ESC/POS). لو الطابعة مش متوصلة، الفاتورة بتتسجل عادي ويمكن طبعها بعدين من التقرير.</p>
+        </div>
+
+        <div class="card">
+            <h2>يوم العمل</h2>
+            <label>بداية يوم العمل
+                <input type="time" id="businessDayStart" step="900">
+            </label>
+            <p class="muted">الشيفت اللي بيخلص بعد نص الليل بيفضل على نفس اليوم. تقارير اليوم والخصومات وأعلى الأصناف بتتحسب من بداية يوم العمل لبدايتها اللي بعده، والفواتير نفسها بتحتفظ بالوقت الحقيقي.</p>
+            <div class="row-actions"><button class="btn" id="btnSaveBusinessDay" type="button">حفظ</button></div>
+            <p class="muted" id="businessDayInfo"></p>
         </div>
 
         <div class="card">
@@ -491,17 +502,17 @@
 <div id="toast" class="toast" hidden></div>
 <div id="luccaPrintStage" class="lucca-print-stage" aria-hidden="true"></div>
 
-<script src="format.js?v=2.9.5"></script>
-<script src="menu.js?v=2.9.5"></script>
-<script src="db.js?v=2.9.5"></script>
-<script src="auth.js?v=2.9.5"></script>
-<script src="services.js?v=2.9.5"></script>
-<script src="printer.js?v=2.9.5"></script>
-<script src="stock.js?v=2.9.5"></script>
-<script src="batman.js?v=2.9.5"></script>
-<script src="sync.js?v=2.9.5"></script>
-<script src="vendor/qrcode.js?v=2.9.5"></script>
-<script src="receipt.js?v=2.9.5"></script>
-<script src="app.js?v=2.9.5"></script>
+<script src="format.js?v=2.9.6"></script>
+<script src="menu.js?v=2.9.6"></script>
+<script src="db.js?v=2.9.6"></script>
+<script src="auth.js?v=2.9.6"></script>
+<script src="services.js?v=2.9.6"></script>
+<script src="printer.js?v=2.9.6"></script>
+<script src="stock.js?v=2.9.6"></script>
+<script src="batman.js?v=2.9.6"></script>
+<script src="sync.js?v=2.9.6"></script>
+<script src="vendor/qrcode.js?v=2.9.6"></script>
+<script src="receipt.js?v=2.9.6"></script>
+<script src="app.js?v=2.9.6"></script>
 </body>
 </html>

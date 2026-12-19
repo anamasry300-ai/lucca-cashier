@@ -865,7 +865,7 @@
             if (extra) c.appendChild(el('div', 'muted', extra));
             return c;
         };
-        kpis.appendChild(kpi('إجمالي اليوم', money(r.total), F.day(r.day)));
+        kpis.appendChild(kpi('إجمالي اليوم', money(r.total), businessDayLabel(r)));
         kpis.appendChild(kpi('كاش', money(r.byMethod.cash || 0)));
         kpis.appendChild(kpi('فيزا', money(r.byMethod.card || 0)));
         kpis.appendChild(kpi('تحويل', money(r.byMethod.transfer || 0)));
@@ -1292,6 +1292,20 @@
     }
 
     // ================== المستخدمين ==================
+    function clockLabel(minutes) {
+        const m = Number(minutes) || 0;
+        const h24 = Math.floor(m / 60);
+        const mm = m % 60;
+        const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+        return h12 + (mm ? ':' + String(mm).padStart(2, '0') : '') + ' ' + (h24 < 12 ? 'ص' : 'م');
+    }
+
+    function businessDayLabel(report) {
+        const start = Number(report.businessStart != null ? report.businessStart : 60);
+        const end = start;
+        return 'يوم عمل ' + F.day(report.day) + ' · ' + clockLabel(start) + ' – ' + clockLabel(end);
+    }
+
     function roleLabel(role) {
         return role === 'manager' ? 'مدير' : role === 'supervisor' ? 'مشرف' : 'كاشير';
     }
@@ -1424,6 +1438,8 @@
             }
             window.addEventListener('online', () => { flushVoiceQueue(); });
             await startApp();
+            // نسخة تلقائية مرة كل يوم عمل (لو لسه مفيش نسخة النهاردة)
+            try { await S.backup.autoSnapshot(); } catch (e) { /* مش حرج */ }
             if (window.LuccaSync) window.LuccaSync.start();
             // نسخة أمان لو الداتابيز اتحدّثت من إصدار قديم + إفراغ طابور الصوت
             try {
@@ -1485,6 +1501,15 @@
         $('#btnSettings').onclick = async () => { showScreen('screen-settings'); await renderStatus(); await renderDevices(); };
         $('#btnSyncNow').onclick = async () => { const r = await window.LuccaSync.syncNow('manual'); toast(r.error ? ('المزامنة فشلت: ' + r.error) : ('تمت المزامنة — رفع ' + (r.pushed || 0) + ' واستقبل ' + (r.pulled || 0)), r.error ? 'error' : 'ok'); await renderDevices(); };
         $('#btnSettingsBack').onclick = () => showScreen('screen-tables');
+        const dailyBtn = $('#btnBackupDaily');
+        if (dailyBtn) dailyBtn.onclick = async () => {
+            try {
+                const snap = await S.backup.latest();
+                if (!snap) { toast('مفيش نسخة تلقائية لسه — هتتعمل أول ما البرنامج يفتح', 'error'); return; }
+                download('lucca-backup-daily-' + snap.id + '.json', JSON.stringify(snap.data, null, 1));
+                toast('تم تنزيل نسخة ' + snap.id, 'ok');
+            } catch (e) { toast(e.message || 'تعذر التنزيل', 'error'); }
+        };
         $('#btnBackTables').onclick = async () => { await renderTables(); showScreen('screen-tables'); };
         $('#btnTakeaway').onclick = () => openType('takeaway');
         $('#btnDelivery').onclick = () => openType('delivery');
@@ -1615,6 +1640,26 @@
         $('#cashierName').onchange = (e) => S.settings.set('cashierName', e.target.value);
         $('#syncEndpoint').onchange = (e) => S.settings.set('syncEndpoint', e.target.value);
         $('#printerWidth').onchange = async (e) => { state.printerWidth = e.target.value; await S.settings.set('printerWidth', e.target.value); };
+        const bds = $('#businessDayStart');
+        const bdsInfo = $('#businessDayInfo');
+        const showBusinessDay = async () => {
+            if (!bds) return;
+            const mins = await S.settings.get('businessDayStart', 60);
+            const m = Number(mins) || 0;
+            bds.value = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+            if (bdsInfo) bdsInfo.textContent = 'حاليًا: من ' + clockLabel(m) + ' لـ ' + clockLabel(m) + ' من اليوم اللي بعده';
+        };
+        showBusinessDay();
+        const saveBusinessDay = $('#btnSaveBusinessDay');
+        if (saveBusinessDay) saveBusinessDay.onclick = async () => {
+            try {
+                const v = String(bds.value || '01:00').split(':');
+                const mins = Math.max(0, Math.min(1439, (Number(v[0]) || 0) * 60 + (Number(v[1]) || 0)));
+                await S.settings.set('businessDayStart', mins);
+                await showBusinessDay();
+                toast('تم حفظ بداية يوم العمل', 'ok');
+            } catch (e) { toast(e.message || 'تعذر الحفظ', 'error'); }
+        };
 
         window.addEventListener('online', refreshPills);
         window.addEventListener('offline', refreshPills);

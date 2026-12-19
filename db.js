@@ -126,6 +126,42 @@
         return y + '-' + m + '-' + day;
     }
 
+    /**
+     * يوم العمل: بيبدأ الساعة اللي المدير بيحددها (افتراضي ١ صباحًا)،
+     * فالشيفت اللي بيخلص ١ ص مش بيتقسم على يومين.
+     */
+    const DEFAULT_BUSINESS_START = 60;
+
+    async function businessStartMinutes() {
+        const raw = await getSetting('businessDayStart', DEFAULT_BUSINESS_START);
+        const n = Number(raw);
+        if (!Number.isFinite(n) || n < 0 || n >= 1440) return DEFAULT_BUSINESS_START;
+        return Math.round(n);
+    }
+
+    function businessDayKeyOf(value, startMin) {
+        const d = value ? new Date(value) : new Date();
+        const start = Number(startMin) || 0;
+        const mins = d.getHours() * 60 + d.getMinutes();
+        const shifted = new Date(d.getTime());
+        if (mins < start) shifted.setDate(shifted.getDate() - 1);
+        return dayKey(shifted);
+    }
+
+    /** بداية ونهاية يوم العمل بالمللي ثانية. */
+    function businessWindow(day, startMin) {
+        const parts = String(day || dayKey()).split('-').map(Number);
+        const start = new Date(parts[0], (parts[1] || 1) - 1, parts[2] || 1, Math.floor(startMin / 60), startMin % 60, 0, 0);
+        const end = new Date(start.getTime());
+        end.setDate(end.getDate() + 1);
+        return { start: start.getTime(), end: end.getTime(), startMin: startMin };
+    }
+
+    function inWindow(iso, window) {
+        const t = Date.parse(iso);
+        return Number.isFinite(t) && t >= window.start && t < window.end;
+    }
+
     /** هوية اللي بيعمل الحركة — بتتخزن مع الطلب والدفع والسجل. */
     function actor() {
         try {
@@ -770,7 +806,8 @@
     }
 
     // ---------- التقارير ----------
-    async function cappedPayments(tx, payments, fromDay, toDay) {
+    async function cappedPayments(tx, payments, fromDay, toDay, startMin) {
+        const start = Number(startMin == null ? 60 : startMin);
         // Allocate the cap across the invoice's full ledger, then sum only today's deltas.
         const byOrder = new Map();
         for (const p of payments) {
@@ -795,13 +832,15 @@
         for (const { key, order, rows } of groups) {
             const cap = order ? Math.max(0, cents(order.total)) : Infinity;
             let gross = 0;
-            const relevant = rows.filter((p) => p.day <= toDay).sort((a, b) =>
-                a.day.localeCompare(b.day) || String(a.paidAt || '').localeCompare(String(b.paidAt || '')) || a.id.localeCompare(b.id));
+            // الصفوف اللي بترجع من السجل مش معاها bizDay — بنحسبها من وقت الدفع
+            const dayOf = (p) => p.bizDay || (p.paidAt ? businessDayKeyOf(p.paidAt, start) : p.day);
+            const relevant = rows.filter((p) => dayOf(p) <= toDay).sort((a, b) =>
+                dayOf(a).localeCompare(dayOf(b)) || String(a.paidAt || '').localeCompare(String(b.paidAt || '')) || a.id.localeCompare(b.id));
             for (const p of relevant) {
                 const amount = cents(p.amount);
                 const counted = Math.min(cap, gross + amount) - Math.min(cap, gross);
                 gross += amount;
-                if (p.day < fromDay) continue;
+                if (dayOf(p) < fromDay) continue;
                 byMethod[p.method] = (byMethod[p.method] || 0) + counted;
                 total += counted;
                 excessDelta += amount - counted;
@@ -815,13 +854,18 @@
     }
 
     async function dayReport(day) {
-        const d = day || dayKey();
+        const startMin = await businessStartMinutes();
+        const d = day || businessDayKeyOf(null, startMin);
+        const window = businessWindow(d, startMin);
         const db = await openDb();
         const tx = db.transaction(['payments', 'orders', 'order_items'], 'readonly');
-        const payments = await reqToPromise(tx.objectStore('payments').index('day').getAll(d));
-        const orders = await reqToPromise(tx.objectStore('orders').index('day').getAll(d));
+        // التجميع بالطابع الزمني الحقيقي جوّه يوم العمل — مش بالتاريخ المخزّن
+        const allPayments = await reqToPromise(tx.objectStore('payments').getAll());
+        const payments = allPayments.filter((p) => inWindow(p.paidAt, window)).map((p) => Object.assign({}, p, { bizDay: d }));
+        const allOrders = await reqToPromise(tx.objectStore('orders').getAll());
+        const orders = allOrders.filter((o) => inWindow(o.openedAt, window));
 
-        const { byMethod, total, excessDelta, excess } = await cappedPayments(tx, payments, d, d);
+        const { byMethod, total, excessDelta, excess } = await cappedPayments(tx, payments, d, d, startMin);
 
         // Different, overlapping closed orders on the same table are suspicious;
         // sequential visits paid on different devices are normal.
@@ -851,6 +895,9 @@
 
         return {
             day: d,
+            businessStart: window.startMin,
+            windowStart: new Date(window.start).toISOString(),
+            windowEnd: new Date(window.end).toISOString(),
             total: total / 100,
             excessDelta: excessDelta / 100,
             byMethod: byMethod,
@@ -928,12 +975,14 @@
 
     /** ملخص سريع للشاشة الرئيسية: مشغول/مفتوح/فواتير النهاردة. */
     async function dashboard() {
+        const startMin = await businessStartMinutes();
+        const window = businessWindow(businessDayKeyOf(null, startMin), startMin);
         const db = await openDb();
         const tx = db.transaction(['orders', 'payments'], 'readonly');
         const orders = await reqToPromise(tx.objectStore('orders').getAll());
-        const payments = await reqToPromise(tx.objectStore('payments').index('day').getAll(dayKey()));
+        const payments = (await reqToPromise(tx.objectStore('payments').getAll())).filter((p) => inWindow(p.paidAt, window));
         const open = orders.filter((o) => o.status === 'open');
-        const settledToday = orders.filter((o) => o.status === 'settled' && o.settledDay === dayKey());
+        const settledToday = orders.filter((o) => o.status === 'settled' && inWindow(o.settledAt, window));
         return {
             busy: open.filter((o) => o.tableId != null).length,
             openTotal: open.reduce((s, o) => s + Math.max(0, (o.total || 0) - (o.paidTotal || 0)), 0),
@@ -991,13 +1040,17 @@
      * fromDay/toDay بصيغة YYYY-MM-DD. كل الأرقام اللي باتمان بيقولها بتيجي من هنا.
      */
     async function rangeReport(fromDay, toDay) {
+        const startMin = await businessStartMinutes();
+        const window = { start: businessWindow(fromDay, startMin).start, end: businessWindow(toDay, startMin).end };
         const db = await openDb();
-        const range = IDBKeyRange.bound(fromDay, toDay);
         const tx = db.transaction(['payments', 'orders', 'order_items'], 'readonly');
-        const payments = await reqToPromise(tx.objectStore('payments').index('day').getAll(range));
-        const orders = await reqToPromise(tx.objectStore('orders').index('day').getAll(range));
+        const allPayments = await reqToPromise(tx.objectStore('payments').getAll());
+        const payments = allPayments.filter((p) => inWindow(p.paidAt, window))
+            .map((p) => Object.assign({}, p, { bizDay: businessDayKeyOf(p.paidAt, startMin) }));
+        const allOrders = await reqToPromise(tx.objectStore('orders').getAll());
+        const orders = allOrders.filter((o) => inWindow(o.openedAt, window));
 
-        const capped = cappedPayments(tx, payments, fromDay, toDay);
+        const capped = cappedPayments(tx, payments, fromDay, toDay, startMin);
 
         const settled = orders.filter((o) => o.status === 'settled');
         const settledIds = new Set(settled.map((o) => o.id));
@@ -1398,7 +1451,7 @@
     }
 
     async function autoSnapshot() {
-        const today = dayKey();
+        const today = businessDayKeyOf(null, await businessStartMinutes());
         const db = await openDb();
         const tx = db.transaction('snapshots', 'readonly');
         const existing = await reqToPromise(tx.objectStore('snapshots').get(today));
@@ -1417,6 +1470,12 @@
             await run(['snapshots'], 'readwrite', (s) => old.forEach((o) => s.snapshots.delete(o.id)));
         }
         return true;
+    }
+
+    async function getSnapshot(id) {
+        const db = await openDb();
+        const tx = db.transaction('snapshots', 'readonly');
+        return reqToPromise(tx.objectStore('snapshots').get(id));
     }
 
     async function listSnapshots() {
@@ -1457,6 +1516,9 @@
         uid,
         dayKey,
         getSetting,
+        businessStartMinutes,
+        businessDayKeyOf,
+        businessWindow,
         setSetting,
         getDeviceId,
         seedIfEmpty,
@@ -1517,6 +1579,7 @@
         importAll,
         autoSnapshot,
         listSnapshots,
+        getSnapshot,
         pendingSync,
         markSynced,
         syncBatch

@@ -649,9 +649,9 @@
 
     // ================= التقارير =================
     const ReportService = {
-        async today() {
+        async today(day) {
             guardSupervisor();
-            const r = await Repo.dayReport();
+            const r = await Repo.dayReport(day);
             const rawSum = r.payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
             if (Math.abs(r.total + r.excessDelta - rawSum) > 0.005) {
                 r.warning = 'تحذير: حساب اليوم مش مطابق للسجل، راجع المدفوعات';
@@ -733,7 +733,15 @@
             return Repo.importAll(payload, { replace: false });
         },
         async autoSnapshot() { return Repo.autoSnapshot(); },
-        async snapshots() { return Repo.listSnapshots(); }
+        async snapshots() { return Repo.listSnapshots(); },
+        /** آخر نسخة تلقائية كاملة (للتنزيل). */
+        async latest() {
+            guardManager();
+            const list = await Repo.listSnapshots();
+            if (!list.length) return null;
+            const snap = await Repo.getSnapshot(list[0].id);
+            return snap ? { id: snap.id, at: snap.at, data: snap.data } : null;
+        }
     };
 
     // ================= الإعدادات =================
