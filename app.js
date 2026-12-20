@@ -1479,7 +1479,8 @@
             await DB.seedIfEmpty(window.LUCCA_MENU || []);
 
             // بوابة الدخول: أول تشغيل = إنشاء مدير، بعدها جلسة محفوظة أو كود
-            if (!(await A.hasUsers())) { showAuth('setup'); return; }
+            // جهاز جديد: بيبدأ بشاشة دخول واحدة (البيانات بتيجي من السيرفر)
+            if (!(await A.hasUsers())) { showAuth('login', 'ادخل باسمك وكودك — أو يوزر المدير وباسورده'); return; }
             if (await S.security.isLockdown()) { showLockdown(); return; }
             const needsUpgrade = await A.managerNeedsUpgrade();
             if (needsUpgrade) { showAuth('migrate'); return; }
@@ -1520,6 +1521,8 @@
         boot();
 
         $('#btnSetup').onclick = doSetup;
+        const goSetup = $('#btnGoSetup');
+        if (goSetup) goSetup.onclick = () => showAuth('setup');
         const btnMig = $('#btnMigrate');
         if (btnMig) btnMig.onclick = doMigrate;
         const tEmp = $('#tabEmployee');
