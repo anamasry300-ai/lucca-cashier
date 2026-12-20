@@ -415,9 +415,13 @@
         notes.value = existing ? (existing.notes || '') : '';
         const lno = el('label', null, 'ملاحظات'); lno.appendChild(notes); card.appendChild(lno);
 
-        if (existing && existing.due > 0) {
-            const info = el('p', 'muted', 'عليه ' + money(existing.due) + ' متبقي من ' + existing.invoices + ' فاتورة.');
+        if (existing && existing.invoices > 0) {
+            const info = el('p', 'muted', 'إجمالي فواتيره ' + money(existing.total) + ' · مدفوع ' + money(existing.paid) + ' · متبقي ' + money(existing.due) + (existing.oldestDue ? (' · أقدم استحقاق ' + F.day(existing.oldestDue)) : ''));
             card.appendChild(info);
+            const stmt = el('button', 'btn small ghost', '📄 كشف حساب');
+            stmt.type = 'button';
+            stmt.onclick = () => supplierStatement(existing);
+            card.appendChild(stmt);
         }
 
         const actions = el('div', 'modal-actions');
@@ -443,6 +447,54 @@
         modal.appendChild(card);
         document.body.appendChild(modal);
         setTimeout(() => name.focus(), 50);
+    }
+
+    /** كشف حساب مورد: كل فواتيره ودفعاته وترتيبها بالتاريخ. */
+    async function supplierStatement(supplier) {
+        let purchases = [];
+        try { purchases = await S.purchases.list(200); } catch (e) { toast(e.message || 'تعذر التحميل', 'error'); return; }
+        const mine = purchases.filter((p) => p.supplierId === supplier.id)
+            .sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+
+        const modal = el('div', 'modal');
+        const card = el('div', 'modal-card');
+        card.appendChild(el('h2', null, 'كشف حساب — ' + supplier.name));
+        card.appendChild(el('p', 'muted', 'إجمالي ' + money(supplier.total) + ' · مدفوع ' + money(supplier.paid) + ' · متبقي ' + money(supplier.due)));
+
+        if (!mine.length) {
+            card.appendChild(el('p', 'muted', 'مفيش فواتير مسجلة للمورد ده.'));
+        } else {
+            let running = 0;
+            mine.forEach((p) => {
+                const total = Math.round((Number(p.total) || 0) * 100) / 100;
+                const paid = Math.round((Number(p.paid) || 0) * 100) / 100;
+                running = Math.round((running + (total - paid)) * 100) / 100;
+                const row = el('div', 'list-row');
+                const left = el('div');
+                left.appendChild(el('div', null, F.day(p.at) + (p.invoiceNo ? (' · فاتورة ' + p.invoiceNo) : '') + (p.payType === 'credit' ? ' · آجل' : ' · نقدي')));
+                const parts = ['إجمالي ' + money(total), 'مدفوع ' + money(paid)];
+                if (total - paid > 0.009) parts.push('متبقي ' + money(total - paid));
+                if (p.dueDate && p.payType === 'credit') parts.push('استحقاق ' + F.day(p.dueDate));
+                left.appendChild(el('div', 'muted', parts.join(' · ')));
+                row.appendChild(left);
+                const right = el('div');
+                right.style.cssText = 'text-align:left;';
+                const bal = el('strong', null, 'الرصيد ' + money(running));
+                bal.style.whiteSpace = 'nowrap';
+                right.appendChild(bal);
+                row.appendChild(right);
+                card.appendChild(row);
+            });
+        }
+
+        const actions = el('div', 'modal-actions');
+        const close = el('button', 'btn ghost', 'رجوع');
+        close.type = 'button';
+        close.onclick = () => document.body.removeChild(modal);
+        actions.appendChild(close);
+        card.appendChild(actions);
+        modal.appendChild(card);
+        document.body.appendChild(modal);
     }
 
     function paymentModal(purchase, done) {
