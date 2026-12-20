@@ -146,7 +146,9 @@ export default {
           if (p.active === false) return j({ error: 'الحساب موقوف — كلم المدير', code: 'inactive' }, 403, origin);
           const parts = String(p.pin || '').split('$');
           if (parts.length !== 4 || parts[0] !== 'pbkdf2') return j({ error: 'المستخدم مش موجود', code: 'no_user' }, 404, origin);
-          const hash2 = await pbkdf2(pin, parts[2], Number(parts[1]) || 120000);
+          // Cloudflare بيسمح بـ100,000 تكرار كحد أقصى — الأكواد الأقدم من كده لازم تتغير
+          if (Number(parts[1]) > 100000) return j({ error: 'الكود قديم — خلي المدير يعمل كود جديد للموظف', code: 'pin_legacy' }, 409, origin);
+          const hash2 = await pbkdf2(pin, parts[2], Number(parts[1]) || 100000);
           if (hash2 !== parts[3]) return j({ error: 'الكود غلط', code: 'bad_pin' }, 401, origin);
           u = { id: p.id, username: p.name, name: p.name, role: p.role || 'cashier' };
         }

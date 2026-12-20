@@ -13,7 +13,9 @@
     const Repo = global.LuccaDB;
     const SESSION_KEY = 'lucca_session';
     const DEFAULT_IDLE_MINUTES = 15;
-    const ITERATIONS = 120000;
+    // ١٠٠٬٠٠٠ تكرار: نفس الحد الأعلى اللي Cloudflare Workers بيسمح بيه في PBKDF2،
+    // عشان السيرفر يقدر يتحقق من الكود لما الموظف ينضم من جهاز جديد.
+    const ITERATIONS = 100000;
 
     let current = null;          // {userId, name, role, at}
     let idleTimer = null;

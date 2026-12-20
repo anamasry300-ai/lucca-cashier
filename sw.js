@@ -4,29 +4,29 @@
    - الملفات الثابتة: كاش الأول.
    - مفيش أي كتابة بيانات هنا — البيانات في IndexedDB ومش بتتأثر بتحديث الملفات.
 */
-const VERSION = 'lucca-cashier-v2.10.1';
+const VERSION = 'lucca-cashier-v2.10.2';
 const SHELL = [
   './',
   'index.html',
-  'app.css?v=2.10.1',
+  'app.css?v=2.10.2',
   'fonts/ibm-plex-sans-arabic-arabic-400-normal.woff2',
   'fonts/ibm-plex-sans-arabic-latin-400-normal.woff2',
   'fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2',
   'fonts/ibm-plex-sans-arabic-latin-600-normal.woff2',
   'fonts/ibm-plex-sans-arabic-arabic-700-normal.woff2',
   'fonts/ibm-plex-sans-arabic-latin-700-normal.woff2',
-  'app.js?v=2.10.1',
-  'format.js?v=2.10.1',
-  'receipt.js?v=2.10.1',
-  'vendor/qrcode.js?v=2.10.1',
-  'db.js?v=2.10.1',
-  'auth.js?v=2.10.1',
-  'services.js?v=2.10.1',
-  'menu.js?v=2.10.1',
-  'printer.js?v=2.10.1',
-  'stock.js?v=2.10.1',
-  'batman.js?v=2.10.1',
-  'sync.js?v=2.10.1',
+  'app.js?v=2.10.2',
+  'format.js?v=2.10.2',
+  'receipt.js?v=2.10.2',
+  'vendor/qrcode.js?v=2.10.2',
+  'db.js?v=2.10.2',
+  'auth.js?v=2.10.2',
+  'services.js?v=2.10.2',
+  'menu.js?v=2.10.2',
+  'printer.js?v=2.10.2',
+  'stock.js?v=2.10.2',
+  'batman.js?v=2.10.2',
+  'sync.js?v=2.10.2',
   'manifest.webmanifest',
   'icon-192.png',
   'icon-512.png'
