@@ -13,7 +13,7 @@
     'use strict';
 
     const DB_NAME = 'lucca_cashier';
-    const DB_VERSION = 4;
+    const DB_VERSION = 6;
     let upgradeFrom = 0;   // لو الداتابيز اتحدّثت من إصدار قديم، بناخد نسخة أمان بعد الفتح
 
     const STORE_DEFS = [
@@ -32,6 +32,8 @@
         { name: 'payments', keyPath: 'id', indexes: [['orderId', 'orderId'], ['day', 'day'], ['method', 'method']] },
         { name: 'shifts', keyPath: 'id', indexes: [['openedAt', 'openedAt']] },
         { name: 'outbox', keyPath: 'id', indexes: [['synced', 'synced']] },
+        { name: 'stocktakes', keyPath: 'id', indexes: [['day', 'day']] },
+        { name: 'price_alerts', keyPath: 'id', indexes: [['ingredientId', 'ingredientId'], ['at', 'at'], ['resolved', 'resolved']] },
         { name: 'snapshots', keyPath: 'id' },
         { name: 'audit', keyPath: 'id', indexes: [['at', 'at']] },
         { name: 'voice_queue', keyPath: 'id', indexes: [['at', 'at']] }
@@ -124,6 +126,42 @@
         const m = String(d.getMonth() + 1).padStart(2, '0');
         const day = String(d.getDate()).padStart(2, '0');
         return y + '-' + m + '-' + day;
+    }
+
+    /**
+     * يوم العمل: بيبدأ الساعة اللي المدير بيحددها (افتراضي ١ صباحًا)،
+     * فالشيفت اللي بيخلص ١ ص مش بيتقسم على يومين.
+     */
+    const DEFAULT_BUSINESS_START = 60;
+
+    async function businessStartMinutes() {
+        const raw = await getSetting('businessDayStart', DEFAULT_BUSINESS_START);
+        const n = Number(raw);
+        if (!Number.isFinite(n) || n < 0 || n >= 1440) return DEFAULT_BUSINESS_START;
+        return Math.round(n);
+    }
+
+    function businessDayKeyOf(value, startMin) {
+        const d = value ? new Date(value) : new Date();
+        const start = Number(startMin) || 0;
+        const mins = d.getHours() * 60 + d.getMinutes();
+        const shifted = new Date(d.getTime());
+        if (mins < start) shifted.setDate(shifted.getDate() - 1);
+        return dayKey(shifted);
+    }
+
+    /** بداية ونهاية يوم العمل بالمللي ثانية. */
+    function businessWindow(day, startMin) {
+        const parts = String(day || dayKey()).split('-').map(Number);
+        const start = new Date(parts[0], (parts[1] || 1) - 1, parts[2] || 1, Math.floor(startMin / 60), startMin % 60, 0, 0);
+        const end = new Date(start.getTime());
+        end.setDate(end.getDate() + 1);
+        return { start: start.getTime(), end: end.getTime(), startMin: startMin };
+    }
+
+    function inWindow(iso, window) {
+        const t = Date.parse(iso);
+        return Number.isFinite(t) && t >= window.start && t < window.end;
     }
 
     /** هوية اللي بيعمل الحركة — بتتخزن مع الطلب والدفع والسجل. */
@@ -272,6 +310,8 @@
                 openedBy: actor(),
                 subtotal: 0,
                 discount: 0,
+                discountType: 'amount',
+                discountValue: 0,
                 total: 0,
                 printed: false
             };
@@ -279,86 +319,6 @@
             s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: id, op: 'upsert', payload: order, at: now.toISOString(), synced: 0 });
             s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'order.open', orderId: id, detail: order.type, by: actor() });
             return order;
-        });
-    }
-
-    async function recalcOrder(s, orderId) {
-        const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
-        const subtotal = items.reduce((sum, it) => sum + (it.price * it.qty), 0);
-        const order = await reqToPromise(s.orders.get(orderId));
-        if (!order) throw new Error('الطلب غير موجود');
-        order.subtotal = subtotal;
-        order.total = Math.max(0, subtotal - (order.discount || 0));
-        s.orders.put(order);
-        return order;
-    }
-
-    async function addItem(orderId, product, origin, note) {
-        return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
-            const order = await reqToPromise(s.orders.get(orderId));
-            if (!order) throw new Error('الطلب غير موجود');
-            if (order.status !== 'open') throw new Error('الطلب مقفول');
-
-            const now = new Date().toISOString();
-            const price = (origin && origin.price != null) ? origin.price : product.price;
-            const name = product.name + (origin && origin.name ? ' — ' + origin.name : '');
-            const item = {
-                id: uid('it'),
-                orderId: orderId,
-                productId: product.id,
-                name: name,
-                price: price,
-                qty: 1,
-                note: note || '',
-                addedAt: now
-            };
-            s.order_items.put(item);
-            const updated = await recalcOrder(s, orderId);
-            s.outbox.put({ id: uid('ob'), entity: 'order_items', entityId: item.id, op: 'upsert', payload: item, at: now, synced: 0 });
-            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: now, synced: 0 });
-            return updated;
-        });
-    }
-
-    async function changeQty(orderId, itemId, delta) {
-        return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
-            const item = await reqToPromise(s.order_items.get(itemId));
-            if (!item) throw new Error('الصنف غير موجود');
-            const qty = (item.qty || 0) + delta;
-            const now = new Date().toISOString();
-            if (qty <= 0) {
-                s.order_items.delete(itemId);
-                s.outbox.put({ id: uid('ob'), entity: 'order_items', entityId: itemId, op: 'delete', payload: { id: itemId }, at: now, synced: 0 });
-            } else {
-                item.qty = qty;
-                s.order_items.put(item);
-                s.outbox.put({ id: uid('ob'), entity: 'order_items', entityId: itemId, op: 'upsert', payload: item, at: now, synced: 0 });
-            }
-            const updated = await recalcOrder(s, orderId);
-            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: now, synced: 0 });
-            return updated;
-        });
-    }
-
-    async function setDiscount(orderId, amount) {
-        // لازم order_items في نطاق المعاملة لأن recalcOrder بيقرأ بنود الطلب
-        return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
-            const order = await reqToPromise(s.orders.get(orderId));
-            if (!order) throw new Error('الطلب غير موجود');
-            const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
-            const subtotal = items.reduce((a, it) => a + (Number(it.price) || 0) * (Number(it.qty) || 0), 0);
-            const paid = Number(order.paidTotal) || 0;
-            const wanted = Math.max(0, Number(amount) || 0);
-            // ممنوع الخصم ينزّل الإجمالي تحت المدفوع — الفرق بيتسجل استرداد مش خصم
-            const maxDiscount = Math.max(0, Math.round((subtotal - paid) * 100) / 100);
-            if (wanted > maxDiscount + 0.001) {
-                throw new Error('الخصم أكبر من المسموح — المدفوع ' + paid + ' ج.م، أقصى خصم ' + maxDiscount + ' ج.م. اعمل استرداد للفرق.');
-            }
-            order.discount = wanted;
-            s.orders.put(order);
-            const updated = await recalcOrder(s, orderId);
-            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: new Date().toISOString(), synced: 0 });
-            return updated;
         });
     }
 
@@ -378,24 +338,30 @@
         return run(['orders', 'order_items', 'payments', 'outbox', 'audit', 'settings', 'ingredients', 'recipes', 'stock_moves'], 'readwrite', async (s) => {
             const order = await reqToPromise(s.orders.get(orderId));
             if (!order) throw new Error('الطلب غير موجود');
-            if (order.status === 'settled') throw new Error('الطلب متسجل بالكامل — مينفعش يتحصل تاني');
-            if (order.status !== 'open') throw new Error('الطلب مش مفتوح للتحصيل');
-
             const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
             if (!items.length) throw new Error('مفيش أصناف في الطلب');
+            // طلب متحصل عليه بالكامل ممنوع، لكن لو اتعمل استرداد جزئي وفيه متبقي بيتحصل عادي
+            if (order.status === 'settled') {
+                const totalNow = Math.max(0, Number(order.total) || 0);
+                const paidNow = Math.round((Number(order.paidTotal) || 0) * 100) / 100;
+                if (paidNow >= totalNow - 0.001) throw new Error('الطلب متسجل بالكامل — مينفعش يتحصل تاني');
+                order.status = 'open';
+            } else if (order.status !== 'open') throw new Error('الطلب مش مفتوح للتحصيل');
 
             const total = Math.max(0, Number(order.total) || 0);
             const recorded = await reqToPromise(s.payments.index('orderId').getAll(orderId));
             const paidBefore = recorded.length ? paymentBalance(order, recorded).paid / 100 : Number(order.paidTotal) || 0;
             const remaining = Math.max(0, Math.round((total - paidBefore) * 100) / 100);
-            if (remaining <= 0) throw new Error('الطلب مسدد بالكامل');
+            // طلب إجماليه صفر (خصم ١٠٠٪): بيتقفل من غير تحصيل
+            const freeOrder = total <= 0.001 && paidBefore <= 0.001;
+            if (remaining <= 0 && !freeOrder) throw new Error('الطلب مسدد بالكامل');
 
             const wanted = Math.round((Number(amount == null ? remaining : amount) || 0) * 100) / 100;
-            if (!(wanted > 0)) throw new Error('المبلغ لازم يكون أكبر من صفر');
+            if (!(wanted > 0) && !freeOrder) throw new Error('المبلغ لازم يكون أكبر من صفر');
             // الكاش: اللي اتحصّل فعلاً هو "المستلم" — والباقي = المستلم − المطلوب
             const receivedNum = (received != null && received !== '') ? Math.round(Number(received) * 100) / 100 : null;
-            const applied = Math.min(wanted, remaining);
-            const change = receivedNum != null ? Math.max(0, Math.round((receivedNum - applied) * 100) / 100) : 0;
+            const applied = freeOrder ? 0 : Math.min(wanted, remaining);
+            const change = (receivedNum != null && !freeOrder) ? Math.max(0, Math.round((receivedNum - applied) * 100) / 100) : 0;
             const now = new Date();
             const settledNow = Math.round((paidBefore + applied) * 100) / 100 >= total - 0.001;
 
@@ -417,6 +383,7 @@
                 deviceId: deviceId,
                 seq: pseq,
                 partial: !settledNow,
+                free: freeOrder || undefined,
                 receivedBy: actor()
             };
             s.payments.put(payment);
@@ -516,6 +483,9 @@
                 order.status = 'refunded';
                 order.refundedAt = now.toISOString();
                 order.refundedBy = actor();
+            } else if ((Number(order.total) || 0) - order.paidTotal > 0.001) {
+                // استرداد جزئي: الباقي لسه على الطلب وممكن يتحصل تاني
+                order.status = 'open';
             }
             s.orders.put(order);
 
@@ -548,18 +518,58 @@
         });
     }
 
-    /** دفع كامل بالباقي كله (توافق للخلف). */
-    async function settleOrder(orderId, method, received) {
-        return addPayment(orderId, method, null, received);
+    /** بنود الطلب بعد خصم كل صنف: الإجمالي والخصم الكلي. */
+    function lineTotals(items) {
+        let gross = 0;
+        let itemDiscount = 0;
+        (items || []).forEach((it) => {
+            const line = Math.round((Number(it.price) || 0) * (Number(it.qty) || 0) * 100) / 100;
+            // خصم الصنف بالنscبة بيتحسب من الكمية الحالية، مش رقم ثابت وقت الإدخال
+            const stored = Number(it.discount) || 0;
+            const raw = it.discountType === 'percent'
+                ? (line * Math.min(Number(it.discountValue) || 0, 100)) / 100
+                : stored;
+            const d = Math.max(0, Math.min(Math.round(raw * 100) / 100, line));
+            gross += line;
+            itemDiscount += d;
+        });
+        return {
+            gross: Math.round(gross * 100) / 100,
+            itemDiscount: Math.round(itemDiscount * 100) / 100,
+            subtotal: Math.round((gross - itemDiscount) * 100) / 100
+        };
+    }
+
+    /** خصم الطلب كقيمة: نسبة من الإجمالي أو مبلغ ثابت، ومقصوص على الإجمالي. */
+    function discountAmount(order, subtotal) {
+        const type = order.discountType === 'percent' ? 'percent' : 'amount';
+        const value = Math.max(0, Number(order.discountValue != null ? order.discountValue : (order.discount || 0)) || 0);
+        const raw = type === 'percent' ? (subtotal * Math.min(value, 100)) / 100 : value;
+        return Math.round(Math.min(Math.max(0, raw), subtotal) * 100) / 100;
     }
 
     async function recalcOrder(s, orderId) {
         const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
-        const subtotal = items.reduce((sum, it) => sum + (it.price * it.qty), 0);
         const order = await reqToPromise(s.orders.get(orderId));
         if (!order) throw new Error('الطلب غير موجود');
-        order.subtotal = subtotal;
-        order.total = Math.max(0, subtotal - (order.discount || 0));
+        const t = lineTotals(items);
+        // نثبّت مبلغ خصم الصنف المحسوب عشان الفاتورة والتقرير يقرأوا نفس الرقم
+        items.forEach((it) => {
+            if (it.discountType !== 'percent') return;
+            const line = Math.round((Number(it.price) || 0) * (Number(it.qty) || 0) * 100) / 100;
+            const amount = Math.round(Math.min((line * Math.min(Number(it.discountValue) || 0, 100)) / 100, line) * 100) / 100;
+            if (Math.abs((Number(it.discount) || 0) - amount) > 0.001) {
+                it.discount = amount;
+                s.order_items.put(it);
+            }
+        });
+        order.grossSubtotal = t.gross;
+        order.itemDiscount = t.itemDiscount;
+        order.subtotal = t.subtotal;
+        order.discountType = order.discountType === 'percent' ? 'percent' : 'amount';
+        order.discountValue = Math.max(0, Number(order.discountValue != null ? order.discountValue : (order.discount || 0)) || 0);
+        order.discount = discountAmount(order, t.subtotal);
+        order.total = Math.max(0, Math.round((t.subtotal - order.discount) * 100) / 100);
         s.orders.put(order);
         return order;
     }
@@ -596,6 +606,18 @@
             const item = await reqToPromise(s.order_items.get(itemId));
             if (!item) throw new Error('الصنف غير موجود');
             const qty = (item.qty || 0) + delta;
+            // ممنوع الإجمالي ينزل تحت المدفوع — لازم استرداد الفرق الأول
+            const orderNow = await reqToPromise(s.orders.get(orderId));
+            if (orderNow && (Number(orderNow.paidTotal) || 0) > 0 && delta < 0) {
+                const all = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
+                const next = all.map((it) => (it.id === itemId ? Object.assign({}, it, { qty: Math.max(0, qty) }) : it)).filter((it) => (Number(it.qty) || 0) > 0);
+                const t = lineTotals(next);
+                const nextTotal = Math.max(0, Math.round((t.subtotal - discountAmount(orderNow, t.subtotal)) * 100) / 100);
+                const paid = Math.round((Number(orderNow.paidTotal) || 0) * 100) / 100;
+                if (paid > nextTotal + 0.001) {
+                    throw new Error('مينفعش تلغي الصنف — المدفوع (' + paid + ' ج.م) أكبر من الإجمالي الجديد (' + nextTotal + ' ج.م). اعمل استرداد الفرق الأول.');
+                }
+            }
             const now = new Date().toISOString();
             if (qty <= 0) {
                 s.order_items.delete(itemId);
@@ -611,22 +633,65 @@
         });
     }
 
-    async function setDiscount(orderId, amount) {
+    /** خصم الطلب: {type:'amount'|'percent', value} أو رقم (مبلغ) للتوافق. */
+    async function setDiscount(orderId, input) {
         // لازم order_items في نطاق المعاملة لأن recalcOrder بيقرأ بنود الطلب
-        return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
+        return run(['orders', 'order_items', 'outbox', 'audit'], 'readwrite', async (s) => {
             const order = await reqToPromise(s.orders.get(orderId));
             if (!order) throw new Error('الطلب غير موجود');
+            if (order.status !== 'open') throw new Error('الطلب مقفول');
             const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
-            const subtotal = items.reduce((a, it) => a + (Number(it.price) || 0) * (Number(it.qty) || 0), 0);
+            const t = lineTotals(items);
             const paid = Number(order.paidTotal) || 0;
-            const wanted = Math.max(0, Number(amount) || 0);
+            const type = (input && input.type === 'percent') ? 'percent' : 'amount';
+            const value = Math.max(0, Number(input && input.value != null ? input.value : input) || 0);
+            if (type === 'percent' && value > 100) throw new Error('النسبة لازم تكون من 0 لـ 100');
+            const probe = { discountType: type, discountValue: value };
+            const amount = discountAmount(probe, t.subtotal);
             // ممنوع الخصم ينزّل الإجمالي تحت المدفوع — الفرق بيتسجل استرداد مش خصم
-            const maxDiscount = Math.max(0, Math.round((subtotal - paid) * 100) / 100);
-            if (wanted > maxDiscount + 0.001) {
+            const maxDiscount = Math.max(0, Math.round((t.subtotal - paid) * 100) / 100);
+            if (amount > maxDiscount + 0.001) {
                 throw new Error('الخصم أكبر من المسموح — المدفوع ' + paid + ' ج.م، أقصى خصم ' + maxDiscount + ' ج.م. اعمل استرداد للفرق.');
             }
-            order.discount = wanted;
+            order.discountType = type;
+            order.discountValue = value;
+            order.discount = amount;
             s.orders.put(order);
+            const updated = await recalcOrder(s, orderId);
+            s.audit.put({ id: uid('au'), at: new Date().toISOString(), action: 'order.discount', orderId: orderId, detail: type + ' ' + value + ' = ' + amount + ' ج.م · ' + order.orderNumber, by: actor() });
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: new Date().toISOString(), synced: 0 });
+            return updated;
+        });
+    }
+
+    /** خصم على صنف واحد: {type:'amount'|'percent', value} أو رقم (مبلغ) للتوافق. */
+    async function setItemDiscount(orderId, itemId, input) {
+        return run(['orders', 'order_items', 'outbox', 'audit'], 'readwrite', async (s) => {
+            const order = await reqToPromise(s.orders.get(orderId));
+            if (!order) throw new Error('الطلب غير موجود');
+            if (order.status !== 'open') throw new Error('الطلب مقفول');
+            const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
+            const item = items.find((it) => it.id === itemId);
+            if (!item) throw new Error('الصنف غير موجود');
+            const t0 = lineTotals(items);
+            const line = Math.round((Number(item.price) || 0) * (Number(item.qty) || 0) * 100) / 100;
+            const type = (input && input.type === 'percent') ? 'percent' : 'amount';
+            const value = Math.max(0, Number(input && input.value != null ? input.value : input) || 0);
+            if (type === 'percent' && value > 100) throw new Error('النسبة لازم تكون من 0 لـ 100');
+            const raw = type === 'percent' ? (line * value) / 100 : value;
+            const amount = Math.round(Math.min(Math.max(0, raw), line) * 100) / 100;
+            const paid = Number(order.paidTotal) || 0;
+            const nextSubtotal = Math.round((t0.subtotal - (Number(item.discount) || 0) + amount) * 100) / 100;
+            const nextTotal = Math.max(0, Math.round((nextSubtotal - discountAmount(order, nextSubtotal)) * 100) / 100);
+            if (paid > nextTotal + 0.001) {
+                throw new Error('الخصم ينزّل الإجمالي تحت المدفوع (' + paid + ' ج.م). اعمل استرداد للفرق الأول.');
+            }
+            item.discountType = type;
+            item.discountValue = value;
+            item.discount = amount;
+            s.order_items.put(item);
+            s.audit.put({ id: uid('au'), at: new Date().toISOString(), action: 'order.item_discount', orderId: orderId, detail: type + ' ' + value + ' = ' + amount + ' ج.م · ' + item.name, by: actor() });
+            s.outbox.put({ id: uid('ob'), entity: 'order_items', entityId: item.id, op: 'upsert', payload: item, at: new Date().toISOString(), synced: 0 });
             const updated = await recalcOrder(s, orderId);
             s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: new Date().toISOString(), synced: 0 });
             return updated;
@@ -743,7 +808,8 @@
     }
 
     // ---------- التقارير ----------
-    async function cappedPayments(tx, payments, fromDay, toDay) {
+    async function cappedPayments(tx, payments, fromDay, toDay, startMin) {
+        const start = Number(startMin == null ? 60 : startMin);
         // Allocate the cap across the invoice's full ledger, then sum only today's deltas.
         const byOrder = new Map();
         for (const p of payments) {
@@ -768,13 +834,15 @@
         for (const { key, order, rows } of groups) {
             const cap = order ? Math.max(0, cents(order.total)) : Infinity;
             let gross = 0;
-            const relevant = rows.filter((p) => p.day <= toDay).sort((a, b) =>
-                a.day.localeCompare(b.day) || String(a.paidAt || '').localeCompare(String(b.paidAt || '')) || a.id.localeCompare(b.id));
+            // الصفوف اللي بترجع من السجل مش معاها bizDay — بنحسبها من وقت الدفع
+            const dayOf = (p) => p.bizDay || (p.paidAt ? businessDayKeyOf(p.paidAt, start) : p.day);
+            const relevant = rows.filter((p) => dayOf(p) <= toDay).sort((a, b) =>
+                dayOf(a).localeCompare(dayOf(b)) || String(a.paidAt || '').localeCompare(String(b.paidAt || '')) || a.id.localeCompare(b.id));
             for (const p of relevant) {
                 const amount = cents(p.amount);
                 const counted = Math.min(cap, gross + amount) - Math.min(cap, gross);
                 gross += amount;
-                if (p.day < fromDay) continue;
+                if (dayOf(p) < fromDay) continue;
                 byMethod[p.method] = (byMethod[p.method] || 0) + counted;
                 total += counted;
                 excessDelta += amount - counted;
@@ -788,13 +856,18 @@
     }
 
     async function dayReport(day) {
-        const d = day || dayKey();
+        const startMin = await businessStartMinutes();
+        const d = day || businessDayKeyOf(null, startMin);
+        const window = businessWindow(d, startMin);
         const db = await openDb();
         const tx = db.transaction(['payments', 'orders', 'order_items'], 'readonly');
-        const payments = await reqToPromise(tx.objectStore('payments').index('day').getAll(d));
-        const orders = await reqToPromise(tx.objectStore('orders').index('day').getAll(d));
+        // التجميع بالطابع الزمني الحقيقي جوّه يوم العمل — مش بالتاريخ المخزّن
+        const allPayments = await reqToPromise(tx.objectStore('payments').getAll());
+        const payments = allPayments.filter((p) => inWindow(p.paidAt, window)).map((p) => Object.assign({}, p, { bizDay: d }));
+        const allOrders = await reqToPromise(tx.objectStore('orders').getAll());
+        const orders = allOrders.filter((o) => inWindow(o.openedAt, window));
 
-        const { byMethod, total, excessDelta, excess } = await cappedPayments(tx, payments, d, d);
+        const { byMethod, total, excessDelta, excess } = await cappedPayments(tx, payments, d, d, startMin);
 
         // Different, overlapping closed orders on the same table are suspicious;
         // sequential visits paid on different devices are normal.
@@ -818,9 +891,15 @@
         const openCount = orders.filter((o) => o.status === 'open').length;
         const voidCount = orders.filter((o) => o.status === 'void').length;
         const excessTotal = excess.reduce((a, e) => a + e.excess, 0);
+        const settledToday = orders.filter((o) => o.status === 'settled');
+        const discountTotal = Math.round(settledToday.reduce((a, o) => a + (Number(o.discount) || 0) + (Number(o.itemDiscount) || 0), 0) * 100) / 100;
+        const grossTotal = Math.round(settledToday.reduce((a, o) => a + (Number(o.grossSubtotal != null ? o.grossSubtotal : o.subtotal) || 0), 0) * 100) / 100;
 
         return {
             day: d,
+            businessStart: window.startMin,
+            windowStart: new Date(window.start).toISOString(),
+            windowEnd: new Date(window.end).toISOString(),
             total: total / 100,
             excessDelta: excessDelta / 100,
             byMethod: byMethod,
@@ -832,6 +911,8 @@
             orders: orders.sort((a, b) => (b.openedAt || '').localeCompare(a.openedAt || '')),
             excess: excess,
             excessTotal: Math.round(excessTotal * 100) / 100,
+            discountTotal: discountTotal,
+            grossTotal: grossTotal,
             doubleOpened: doubleOpened
         };
     }
@@ -896,12 +977,14 @@
 
     /** ملخص سريع للشاشة الرئيسية: مشغول/مفتوح/فواتير النهاردة. */
     async function dashboard() {
+        const startMin = await businessStartMinutes();
+        const window = businessWindow(businessDayKeyOf(null, startMin), startMin);
         const db = await openDb();
         const tx = db.transaction(['orders', 'payments'], 'readonly');
         const orders = await reqToPromise(tx.objectStore('orders').getAll());
-        const payments = await reqToPromise(tx.objectStore('payments').index('day').getAll(dayKey()));
+        const payments = (await reqToPromise(tx.objectStore('payments').getAll())).filter((p) => inWindow(p.paidAt, window));
         const open = orders.filter((o) => o.status === 'open');
-        const settledToday = orders.filter((o) => o.status === 'settled' && o.settledDay === dayKey());
+        const settledToday = orders.filter((o) => o.status === 'settled' && inWindow(o.settledAt, window));
         return {
             busy: open.filter((o) => o.tableId != null).length,
             openTotal: open.reduce((s, o) => s + Math.max(0, (o.total || 0) - (o.paidTotal || 0)), 0),
@@ -930,12 +1013,28 @@
         return rows.find((u) => String(u.name || '').trim().toLowerCase() === n) || null;
     }
 
+    async function findUserByUsername(username) {
+        const rows = await listUsers();
+        const u = String(username || '').trim().toLowerCase();
+        if (!u) return null;
+        return rows.find((x) => String(x.username || '').trim().toLowerCase() === u) || null;
+    }
+
     async function saveUser(user) {
         return run(['users', 'outbox', 'audit'], 'readwrite', (s) => {
             s.users.put(user);
             s.outbox.put({ id: uid('ob'), entity: 'users', entityId: user.id, op: 'upsert', payload: user, at: new Date().toISOString(), synced: 0 });
             s.audit.put({ id: uid('au'), at: new Date().toISOString(), action: 'user.save', orderId: user.id, detail: user.name + ' ' + user.role + ' ' + (user.active ? 'active' : 'disabled') });
             return user;
+        });
+    }
+
+    async function deleteUser(id) {
+        return run(['users', 'outbox', 'audit'], 'readwrite', (s) => {
+            s.users.delete(id);
+            s.outbox.put({ id: uid('ob'), entity: 'users', entityId: id, op: 'delete', payload: { id: id }, at: new Date().toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: new Date().toISOString(), action: 'user.delete', orderId: id, detail: '' });
+            return true;
         });
     }
 
@@ -950,13 +1049,17 @@
      * fromDay/toDay بصيغة YYYY-MM-DD. كل الأرقام اللي باتمان بيقولها بتيجي من هنا.
      */
     async function rangeReport(fromDay, toDay) {
+        const startMin = await businessStartMinutes();
+        const window = { start: businessWindow(fromDay, startMin).start, end: businessWindow(toDay, startMin).end };
         const db = await openDb();
-        const range = IDBKeyRange.bound(fromDay, toDay);
         const tx = db.transaction(['payments', 'orders', 'order_items'], 'readonly');
-        const payments = await reqToPromise(tx.objectStore('payments').index('day').getAll(range));
-        const orders = await reqToPromise(tx.objectStore('orders').index('day').getAll(range));
+        const allPayments = await reqToPromise(tx.objectStore('payments').getAll());
+        const payments = allPayments.filter((p) => inWindow(p.paidAt, window))
+            .map((p) => Object.assign({}, p, { bizDay: businessDayKeyOf(p.paidAt, startMin) }));
+        const allOrders = await reqToPromise(tx.objectStore('orders').getAll());
+        const orders = allOrders.filter((o) => inWindow(o.openedAt, window));
 
-        const capped = cappedPayments(tx, payments, fromDay, toDay);
+        const capped = cappedPayments(tx, payments, fromDay, toDay, startMin);
 
         const settled = orders.filter((o) => o.status === 'settled');
         const settledIds = new Set(settled.map((o) => o.id));
@@ -1275,10 +1378,10 @@
     async function createPurchase(purchase) {
         return run(['purchases', 'ingredients', 'stock_moves', 'outbox', 'audit'], 'readwrite', async (s) => {
             const now = new Date();
-            const doc = Object.assign({}, purchase, {
+            const doc = Object.assign({ paid: 0, payments: [], payType: 'cash' }, purchase, {
                 id: purchase.id || uid('pur'),
                 at: now.toISOString(),
-                day: dayKey(now),
+                day: purchase.day || dayKey(now),
                 by: actor()
             });
             s.purchases.put(doc);
@@ -1300,6 +1403,121 @@
             s.outbox.put({ id: uid('ob'), entity: 'purchases', entityId: doc.id, op: 'upsert', payload: doc, at: now.toISOString(), synced: 0 });
             s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'purchase.create', orderId: doc.id, detail: 'total ' + doc.total, by: actor() });
             return doc;
+        });
+    }
+
+    /** دفعة على فاتورة مشتريات (كاملة أو جزئية) — بتتسجل في الفاتورة وفي طابور المزامنة. */
+    async function addPurchasePayment(purchaseId, payment) {
+        return run(['purchases', 'outbox', 'audit'], 'readwrite', async (s) => {
+            const p = await reqToPromise(s.purchases.get(purchaseId));
+            if (!p) throw new Error('الفاتورة مش موجودة');
+            const amount = Math.round((Number(payment && payment.amount) || 0) * 100) / 100;
+            if (!(amount > 0)) throw new Error('المبلغ لازم يكون أكبر من صفر');
+            const total = Math.round((Number(p.total) || 0) * 100) / 100;
+            const paid = Math.round(((Number(p.paid) || 0) + amount) * 100) / 100;
+            if (paid > total + 0.009) throw new Error('المبلغ أكبر من المتبقي على الفاتورة');
+            p.paid = paid;
+            p.payments = (p.payments || []).concat([{
+                id: uid('pp'),
+                at: new Date().toISOString(),
+                amount: amount,
+                method: (payment && payment.method) || 'cash',
+                note: String((payment && payment.note) || '')
+            }]);
+            s.purchases.put(p);
+            const now = new Date();
+            s.outbox.put({ id: uid('ob'), entity: 'purchases', entityId: p.id, op: 'upsert', payload: p, at: now.toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'purchase.payment', orderId: p.id, detail: 'paid ' + amount, by: actor() });
+            return p;
+        });
+    }
+
+    /** رصيد كل مورد: إجمالي الفواتير، المدفوع، المتبقي، وأقدم تاريخ استحقاق. */
+    async function supplierSummary() {
+        const db = await openDb();
+        const tx = db.transaction(['suppliers', 'purchases'], 'readonly');
+        const sups = await reqToPromise(tx.objectStore('suppliers').getAll());
+        const purs = await reqToPromise(tx.objectStore('purchases').getAll());
+        const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+        const map = {};
+        sups.forEach((sp) => {
+            map[sp.id] = { id: sp.id, name: sp.name, phone: sp.phone || '', notes: sp.notes || '', invoices: 0, total: 0, paid: 0, due: 0, lastAt: null, oldestDue: null };
+        });
+        purs.forEach((p) => {
+            const sid = p.supplierId || '__none';
+            if (!map[sid]) map[sid] = { id: sid, name: 'بدون مورد', phone: '', notes: '', invoices: 0, total: 0, paid: 0, due: 0, lastAt: null, oldestDue: null };
+            const m = map[sid];
+            const t = r2(p.total);
+            const pd = r2(p.paid);
+            m.invoices += 1;
+            m.total = r2(m.total + t);
+            m.paid = r2(m.paid + pd);
+            m.due = r2(m.due + (t - pd));
+            if (!m.lastAt || String(p.at || '') > m.lastAt) m.lastAt = p.at || null;
+            if (t - pd > 0.009) {
+                const d = p.dueDate || p.day || '';
+                if (d && (!m.oldestDue || d < m.oldestDue)) m.oldestDue = d;
+            }
+        });
+        return Object.keys(map).map((k) => map[k]);
+    }
+
+    // ---------- تنبيهات الأسعار (باتمان) ----------
+    /** كل بنود الشراء لصنف واحد، الأحدث الأول — أساس مقارنة الأسعار. */
+    async function ingredientPurchaseLines(ingredientId) {
+        const db = await openDb();
+        const tx = db.transaction('purchases', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('purchases').getAll());
+        const out = [];
+        rows.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+        rows.forEach((p) => {
+            (p.items || []).forEach((line) => {
+                if (line.ingredientId !== ingredientId) return;
+                out.push({
+                    purchaseId: p.id,
+                    at: p.at,
+                    day: p.day,
+                    supplierId: p.supplierId || null,
+                    invoiceNo: p.invoiceNo || '',
+                    qty: Number(line.qty) || 0,
+                    unitPrice: Number(line.unitPrice != null ? line.unitPrice : line.unitCost) || 0,
+                    lineTotal: Number(line.lineTotal != null ? line.lineTotal : (line.qty || 0) * (line.unitCost || 0)) || 0
+                });
+            });
+        });
+        return out;
+    }
+
+    async function savePriceAlert(alert) {
+        return run(['price_alerts', 'outbox'], 'readwrite', (s) => {
+            s.price_alerts.put(alert);
+            s.outbox.put({ id: uid('ob'), entity: 'price_alerts', entityId: alert.id, op: 'upsert', payload: alert, at: new Date().toISOString(), synced: 0 });
+            return alert;
+        });
+    }
+
+    async function listPriceAlerts(opts) {
+        const db = await openDb();
+        const tx = db.transaction('price_alerts', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('price_alerts').getAll());
+        const onlyOpen = !opts || opts.unresolvedOnly !== false;
+        const list = onlyOpen ? rows.filter((a) => !a.resolved) : rows;
+        return list.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+    }
+
+    async function resolvePriceAlert(id, decision, note) {
+        return run(['price_alerts', 'outbox', 'audit'], 'readwrite', async (s) => {
+            const a = await reqToPromise(s.price_alerts.get(id));
+            if (!a) throw new Error('التنبيه مش موجود');
+            a.decision = decision || 'noted';
+            a.note = String(note || '');
+            a.resolved = true;
+            a.resolvedAt = new Date().toISOString();
+            s.price_alerts.put(a);
+            const now = new Date();
+            s.outbox.put({ id: uid('ob'), entity: 'price_alerts', entityId: a.id, op: 'upsert', payload: a, at: now.toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'price_alert.resolve', orderId: a.id, detail: a.kind + ' ' + a.decision + ' ' + a.note, by: actor() });
+            return a;
         });
     }
 
@@ -1357,7 +1575,7 @@
     }
 
     async function autoSnapshot() {
-        const today = dayKey();
+        const today = businessDayKeyOf(null, await businessStartMinutes());
         const db = await openDb();
         const tx = db.transaction('snapshots', 'readonly');
         const existing = await reqToPromise(tx.objectStore('snapshots').get(today));
@@ -1376,6 +1594,73 @@
             await run(['snapshots'], 'readwrite', (s) => old.forEach((o) => s.snapshots.delete(o.id)));
         }
         return true;
+    }
+
+    // ---------- الجرد ----------
+    /**
+     * جرد فعلي: بيسجّل المعدود مقابل المتوقع، وبيظبط المخزون على المعدود،
+     * وكل فرق بيتسجل حركة مخزون من نوع stocktake.
+     */
+    async function applyStocktake({ note, rows }) {
+        const startMin = await businessStartMinutes();
+        const day = businessDayKeyOf(null, startMin);
+        const list = Array.isArray(rows) ? rows : [];
+        if (!list.length) throw new Error('مفيش أصناف في الجرد');
+        const deviceId = await getDeviceId();
+        return run(['stocktakes', 'ingredients', 'stock_moves', 'outbox', 'audit', 'settings'], 'readwrite', async (s) => {
+            const now = new Date();
+            const seqRow = await reqToPromise(s.settings.get('stocktakeSeq'));
+            const seq = (seqRow ? seqRow.value : 0) + 1;
+            s.settings.put({ key: 'stocktakeSeq', value: seq });
+            const id = 'st-' + day.replace(/-/g, '') + '-' + String(seq).padStart(3, '0');
+            const out = [];
+            for (const row of list) {
+                const ing = await reqToPromise(s.ingredients.get(row.ingredientId));
+                if (!ing) continue;
+                const expected = Math.round((Number(ing.stock) || 0) * 1000) / 1000;
+                const counted = Math.round((Number(row.counted) || 0) * 1000) / 1000;
+                const diff = Math.round((counted - expected) * 1000) / 1000;
+                out.push({ ingredientId: ing.id, name: ing.name, unit: ing.unit, expected: expected, counted: counted, diff: diff, cost: Number(ing.cost) || 0 });
+                if (!diff) continue;
+                ing.stock = counted;
+                s.ingredients.put(ing);
+                s.stock_moves.put({ id: uid('mv'), ingredientId: ing.id, qty: diff, type: 'stocktake', ref: id, at: now.toISOString(), day: day, by: actor() });
+                s.outbox.put({ id: uid('ob'), entity: 'ingredients', entityId: ing.id, op: 'upsert', payload: ing, at: now.toISOString(), synced: 0 });
+            }
+            const diffValue = Math.round(out.reduce((a, r) => a + (r.diff * (r.cost || 0)), 0) * 100) / 100;
+            const record = {
+                id: id,
+                day: day,
+                at: now.toISOString(),
+                by: actor(),
+                note: String(note || '').slice(0, 200),
+                rows: out,
+                totals: { items: out.length, withDiff: out.filter((r) => r.diff).length, diffValue: diffValue }
+            };
+            s.stocktakes.put(record);
+            s.outbox.put({ id: uid('ob'), entity: 'stocktakes', entityId: id, op: 'upsert', payload: record, at: now.toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'stock.take', orderId: id, detail: out.length + ' صنف · فرق ' + diffValue + ' ج.م', by: actor() });
+            return record;
+        });
+    }
+
+    async function listStocktakes(limit) {
+        const db = await openDb();
+        const tx = db.transaction('stocktakes', 'readonly');
+        const all = await reqToPromise(tx.objectStore('stocktakes').getAll());
+        return all.sort((a, b) => String(b.at || '').localeCompare(String(a.at || ''))).slice(0, limit || 30);
+    }
+
+    async function getStocktake(id) {
+        const db = await openDb();
+        const tx = db.transaction('stocktakes', 'readonly');
+        return reqToPromise(tx.objectStore('stocktakes').get(id));
+    }
+
+    async function getSnapshot(id) {
+        const db = await openDb();
+        const tx = db.transaction('snapshots', 'readonly');
+        return reqToPromise(tx.objectStore('snapshots').get(id));
     }
 
     async function listSnapshots() {
@@ -1416,17 +1701,27 @@
         uid,
         dayKey,
         getSetting,
+        businessStartMinutes,
+        businessDayKeyOf,
+        businessWindow,
         setSetting,
         getDeviceId,
         seedIfEmpty,
         listTables,
         listUsers,
+        deleteUser,
         listIngredients,
         saveIngredient,
         listSuppliers,
         saveSupplier,
         listPurchases,
         createPurchase,
+        addPurchasePayment,
+        supplierSummary,
+        ingredientPurchaseLines,
+        savePriceAlert,
+        listPriceAlerts,
+        resolvePriceAlert,
         adjustStock,
         listRecipes,
         saveRecipe,
@@ -1434,6 +1729,7 @@
         dashboard,
         getUser,
         findUserByName,
+        findUserByUsername,
         saveUser,
         countUsers,
         listCategories,
@@ -1446,6 +1742,7 @@
         addItem,
         changeQty,
         setDiscount,
+        setItemDiscount,
         settleOrder,
         addPayment,
         refundOrder,
@@ -1474,6 +1771,10 @@
         importAll,
         autoSnapshot,
         listSnapshots,
+        getSnapshot,
+        applyStocktake,
+        listStocktakes,
+        getStocktake,
         pendingSync,
         markSynced,
         syncBatch
