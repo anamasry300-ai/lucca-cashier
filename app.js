@@ -1237,17 +1237,18 @@
         btn.disabled = true;
         try {
             const res = await window.LuccaSync.join({ restaurantCode: code, username: name, pin: pin, deviceName: navigator.userAgent.indexOf('Mobile') !== -1 ? 'موبايل' : 'جهاز' });
-            if (!(await A.hasUsers())) {
-                const rec = await A.makePinRecord(pin);
-                await window.LuccaDB.saveUser({
-                    id: 'u-' + Date.now().toString(36),
-                    name: name,
-                    role: res.user.role || 'cashier',
-                    active: true,
-                    pin: rec,
-                    createdAt: new Date().toISOString()
-                });
-            }
+            // بنسجّل الموظف على الجهاز ده دايماً — مش أول مرة بس —
+            // عشان جهاز متظبط أصلاً يقدر يستقبل موظف تاني بالانضمام.
+            const existing = await window.LuccaDB.findUserByName(name);
+            const rec = await A.makePinRecord(pin);
+            await window.LuccaDB.saveUser({
+                id: existing ? existing.id : ('u-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)),
+                name: name,
+                role: (res.user && res.user.role) || (existing && existing.role) || 'cashier',
+                active: true,
+                pin: rec,
+                createdAt: (existing && existing.createdAt) || new Date().toISOString()
+            });
             const user = await A.login(name, pin);
             await afterLogin(user);
             window.LuccaSync.start();

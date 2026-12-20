@@ -129,10 +129,27 @@ export default {
         const pin = String(body.pin || '');
         const rest = await env.DB.prepare('SELECT * FROM restaurants WHERE code = ?').bind(rc).first();
         if (!rest) return j({ error: 'كود المطعم غلط', code: 'no_restaurant' }, 404, origin);
-        const u = await env.DB.prepare('SELECT * FROM users WHERE restaurant_id = ? AND username = ? AND active = 1').bind(rest.id, user).first();
-        if (!u) return j({ error: 'المستخدم مش موجود', code: 'no_user' }, 404, origin);
-        const hash = await pbkdf2(pin, u.pin_salt);
-        if (hash !== u.pin_hash) return j({ error: 'الكود غلط', code: 'bad_pin' }, 401, origin);
+        let u = await env.DB.prepare('SELECT * FROM users WHERE restaurant_id = ? AND username = ? AND active = 1').bind(rest.id, user).first();
+        if (u) {
+          const hash = await pbkdf2(pin, u.pin_salt);
+          if (hash !== u.pin_hash) return j({ error: 'الكود غلط', code: 'bad_pin' }, 401, origin);
+        } else {
+          // الموظف اللي المدير ضافه من شاشة المستخدمين بيوصل هنا عن طريق المزامنة
+          // (changes/entity=users) مش جدول users — بنتحقق من بصمة الكود اللي متخزنة معاه.
+          const row = await env.DB.prepare(
+            "SELECT op, payload FROM changes WHERE restaurant_id = ? AND entity = 'users'" +
+            " AND LOWER(json_extract(payload,'$.name')) = LOWER(?) ORDER BY seq DESC LIMIT 1"
+          ).bind(rest.id, user).first();
+          if (!row || row.op === 'delete') return j({ error: 'المستخدم مش موجود', code: 'no_user' }, 404, origin);
+          let p = {};
+          try { p = JSON.parse(row.payload) || {}; } catch (e) { p = {}; }
+          if (p.active === false) return j({ error: 'الحساب موقوف — كلم المدير', code: 'inactive' }, 403, origin);
+          const parts = String(p.pin || '').split('$');
+          if (parts.length !== 4 || parts[0] !== 'pbkdf2') return j({ error: 'المستخدم مش موجود', code: 'no_user' }, 404, origin);
+          const hash2 = await pbkdf2(pin, parts[2], Number(parts[1]) || 120000);
+          if (hash2 !== parts[3]) return j({ error: 'الكود غلط', code: 'bad_pin' }, 401, origin);
+          u = { id: p.id, username: p.name, name: p.name, role: p.role || 'cashier' };
+        }
         const devId = uid('d');
         const secret = randHex(32);
         const t = nowIso();
@@ -198,7 +215,7 @@ export default {
         return j({ ok: true, changes: rows.results || [], seq: max ? max.s : 0 }, 200, origin);
       }
 
-      if (url.pathname === '/users') {
+      if (url.pathname === '/users' && request.method === 'GET') {
         const auth = await deviceAuth(request, env, '');
         if (auth.error) return j({ error: auth.error }, 401, origin);
         const rows = await env.DB.prepare('SELECT id, username, name, role, active, updated_at FROM users WHERE restaurant_id = ?').bind(auth.device.restaurant_id).all();
