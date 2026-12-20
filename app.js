@@ -1153,15 +1153,37 @@
     }
 
     // ================== الدخول والصلاحيات ==================
+    let loginMode = 'employee';
+
+    function setLoginMode(mode) {
+        loginMode = mode === 'manager' ? 'manager' : 'employee';
+        const emp = $('#loginEmployeeBox');
+        const man = $('#loginManagerBox');
+        const tEmp = $('#tabEmployee');
+        const tMan = $('#tabManager');
+        if (emp) emp.hidden = loginMode !== 'employee';
+        if (man) man.hidden = loginMode !== 'manager';
+        if (tEmp) tEmp.classList.toggle('active', loginMode === 'employee');
+        if (tMan) tMan.classList.toggle('active', loginMode === 'manager');
+        const target = loginMode === 'manager' ? $('#loginUsername') : $('#loginName');
+        if (target) target.focus();
+    }
+
     function showAuth(mode, hint) {
         const screen = $('#authScreen');
         if (!screen) return;
         screen.hidden = false;
-        $('#authSetup').hidden = mode !== 'setup';
-        $('#authLogin').hidden = mode !== 'login';
-        $('#authHint').textContent = hint || '';
-        if (mode === 'setup') $('#setupName').focus();
-        if (mode === 'login') $('#loginName').focus();
+        const setup = $('#authSetup');
+        const login = $('#authLogin');
+        const migrate = $('#authMigrate');
+        if (setup) setup.hidden = mode !== 'setup';
+        if (login) login.hidden = mode !== 'login';
+        if (migrate) migrate.hidden = mode !== 'migrate';
+        const hintEl = $('#authHint');
+        if (hintEl) hintEl.textContent = hint || '';
+        if (mode === 'setup') { const n = $('#setupName'); if (n) n.focus(); }
+        if (mode === 'login') setLoginMode(loginMode);
+        if (mode === 'migrate') { const u = $('#migUsername'); if (u) u.focus(); }
     }
 
     function hideAuth() {
@@ -1203,16 +1225,17 @@
     async function doSetup() {
         const name = ($('#setupName').value || '').trim();
         const restName = ($('#setupRestaurant').value || '').trim();
-        const pin = $('#setupPin').value;
-        const pin2 = $('#setupPin2').value;
+        const username = ($('#setupUsername').value || '').trim();
+        const password = $('#setupPassword').value;
+        const password2 = $('#setupPassword2').value;
         if (!restName) { toast('اكتب اسم الكافيه', 'error'); return; }
-        if (pin !== pin2) { toast('الكودين مش زي بعض', 'error'); return; }
+        if (password !== password2) { toast('الباسوردين مش زي بعض', 'error'); return; }
         const btn = $('#btnSetup');
         btn.disabled = true;
         try {
             // الحساب بيترفع على السيرفر الأول — عشان يبقى معروف من أي جهاز
-            const res = await window.LuccaSync.setup({ restaurantName: restName, username: name, displayName: name, pin: pin });
-            const user = await A.createFirstManager({ name: name, pin: pin });
+            const res = await window.LuccaSync.setup({ restaurantName: restName, username: username, displayName: name, password: password });
+            const user = await A.createFirstManager({ name: name, username: username, password: password });
             await S.settings.set('restaurantName', restName);
             await afterLogin(user);
             window.LuccaSync.start();
@@ -1228,36 +1251,50 @@
         }
     }
 
-    async function doJoin() {
-        const code = ($('#joinCode').value || '').trim();
-        const name = ($('#joinName').value || '').trim();
-        const pin = ($('#joinPin').value || '').trim();
-        if (!code || !name || !pin) { toast('كمّل البيانات', 'error'); return; }
-        const btn = $('#btnJoin');
+    /** ترحيل حساب المدير القديم (كود) لباسورد — مرة واحدة، من غير فقدان بيانات. */
+    async function doMigrate() {
+        const username = ($('#migUsername').value || '').trim();
+        const password = $('#migPassword').value;
+        const password2 = $('#migPassword2').value;
+        if (password !== password2) { toast('الباسوردين مش زي بعض', 'error'); return; }
+        const btn = $('#btnMigrate');
         btn.disabled = true;
         try {
-            const res = await window.LuccaSync.join({ restaurantCode: code, username: name, pin: pin, deviceName: navigator.userAgent.indexOf('Mobile') !== -1 ? 'موبايل' : 'جهاز' });
-            // بنسجّل الموظف على الجهاز ده دايماً — مش أول مرة بس —
-            // عشان جهاز متظبط أصلاً يقدر يستقبل موظف تاني بالانضمام.
-            const existing = await window.LuccaDB.findUserByName(name);
-            const rec = await A.makePinRecord(pin);
-            await window.LuccaDB.saveUser({
-                id: existing ? existing.id : ('u-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)),
-                name: name,
-                role: (res.user && res.user.role) || (existing && existing.role) || 'cashier',
-                active: true,
-                pin: rec,
-                createdAt: (existing && existing.createdAt) || new Date().toISOString()
-            });
-            const user = await A.login(name, pin);
+            const pending = await A.managerNeedsUpgrade();
+            if (!pending) { await bootAuth(); return; }
+            const user = await A.upgradeManagerToPassword({ userId: pending.id, username: username, password: password });
+            // بنبلّغ السيرفر باليوزر والباسورد الجديد (لو النت متاح)
+            try {
+                await window.LuccaSync.setManagerCredentials({ username: user.username, password: password });
+            } catch (e) { /* أوفلاين — هيتزامن بعدين */ }
+            toast('تم تحويل حسابك لباسورد ✓', 'ok');
             await afterLogin(user);
             window.LuccaSync.start();
-            toast('اتصل بالجهاز ✓ — هتزامن مع باقي الأجهزة', 'ok');
         } catch (e) {
-            toast(e.message || 'تعذر الانضمام', 'error');
-        } finally {
+            toast(e.message || 'تعذر التحويل', 'error');
             btn.disabled = false;
         }
+    }
+
+    /**
+     * جهاز جديد مفيهوش بيانات: بيسأل السيرفر يفتح جلسة.
+     * المدير بيوزر نيم + باسورد، والموظف باسمه + كوده — من غير كود مطعم.
+     */
+    async function joinFromServer(creds) {
+        const res = await window.LuccaSync.join(creds);
+        const rec = await A.makePinRecord(creds.password || creds.pin);
+        const existing = await window.LuccaDB.findUserByName(res.user.name || creds.name || creds.username);
+        await window.LuccaDB.saveUser({
+            id: existing ? existing.id : (res.user.id || ('u-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5))),
+            name: res.user.name || creds.name || creds.username,
+            username: res.user.username || (creds.username ? A.normalizeUsername(creds.username) : undefined),
+            role: res.user.role || 'cashier',
+            active: true,
+            pin: rec,
+            credential: creds.password ? 'password' : 'pin',
+            createdAt: (existing && existing.createdAt) || new Date().toISOString()
+        });
+        return res;
     }
 
     // ================= قفل المحاولات الفاشلة (محفوظ مش في الذاكرة) =================
@@ -1274,11 +1311,31 @@
             return;
         }
         try {
-            const user = await A.login(name, $('#loginPin').value);
-            $('#loginPin').value = '';
-            await S.security.setFail({ count: 0, lockedUntil: 0, name: name });
-            await S.security.audit('auth.login.ok', { name: name, role: user.role });
-            await afterLogin(user);
+            let user;
+            // جهاز جديد مفيهوش أي بيانات: بنفتح الجلسة من السيرفر
+            if (!(await A.hasUsers())) {
+                if (loginMode === 'manager') {
+                    await joinFromServer({ username: ($('#loginUsername').value || '').trim(), password: $('#loginPassword').value });
+                } else {
+                    await joinFromServer({ name: name, pin: $('#loginPin').value });
+                }
+            }
+            if (loginMode === 'manager') {
+                const username = ($('#loginUsername').value || '').trim();
+                const password = $('#loginPassword').value;
+                user = await A.loginManager(username, password);
+                $('#loginPassword').value = '';
+                await S.security.setFail({ count: 0, lockedUntil: 0, name: username });
+                await S.security.audit('auth.login.ok', { name: username, role: user.role });
+                await afterLogin(user);
+            } else {
+                const pin = $('#loginPin').value;
+                user = await A.login(name, pin);
+                $('#loginPin').value = '';
+                await S.security.setFail({ count: 0, lockedUntil: 0, name: name });
+                await S.security.audit('auth.login.ok', { name: name, role: user.role });
+                await afterLogin(user);
+            }
         } catch (e) {
             const prev = await failState();
             const count = (prev.count || 0) + 1;
@@ -1424,6 +1481,8 @@
             // بوابة الدخول: أول تشغيل = إنشاء مدير، بعدها جلسة محفوظة أو كود
             if (!(await A.hasUsers())) { showAuth('setup'); return; }
             if (await S.security.isLockdown()) { showLockdown(); return; }
+            const needsUpgrade = await A.managerNeedsUpgrade();
+            if (needsUpgrade) { showAuth('migrate'); return; }
             const resumed = A.resumeVerified ? await A.resumeVerified() : A.resume();
             if (!resumed) { showAuth('login'); return; }
             hideAuth();
@@ -1461,9 +1520,12 @@
         boot();
 
         $('#btnSetup').onclick = doSetup;
-        $('#btnJoin').onclick = doJoin;
-        $('#btnShowJoin').onclick = () => { $('#authSetup').hidden = true; $('#authJoin').hidden = false; };
-        $('#btnBackSetup').onclick = () => { $('#authJoin').hidden = true; $('#authSetup').hidden = false; };
+        const btnMig = $('#btnMigrate');
+        if (btnMig) btnMig.onclick = doMigrate;
+        const tEmp = $('#tabEmployee');
+        const tMan = $('#tabManager');
+        if (tEmp) tEmp.onclick = () => setLoginMode('employee');
+        if (tMan) tMan.onclick = () => setLoginMode('manager');
         $('#btnLogin').onclick = doLogin;
         $('#loginPin').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
         $('#btnLogout').onclick = () => { A.logout(); state.order = null; $('#navManager').classList.remove('open'); showAuth('login', 'تم الخروج'); };

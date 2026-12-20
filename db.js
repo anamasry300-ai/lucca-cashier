@@ -1013,6 +1013,13 @@
         return rows.find((u) => String(u.name || '').trim().toLowerCase() === n) || null;
     }
 
+    async function findUserByUsername(username) {
+        const rows = await listUsers();
+        const u = String(username || '').trim().toLowerCase();
+        if (!u) return null;
+        return rows.find((x) => String(x.username || '').trim().toLowerCase() === u) || null;
+    }
+
     async function saveUser(user) {
         return run(['users', 'outbox', 'audit'], 'readwrite', (s) => {
             s.users.put(user);
@@ -1722,6 +1729,7 @@
         dashboard,
         getUser,
         findUserByName,
+        findUserByUsername,
         saveUser,
         countUsers,
         listCategories,

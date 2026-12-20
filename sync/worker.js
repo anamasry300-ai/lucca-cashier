@@ -28,6 +28,13 @@ async function pbkdf2(pin, saltHex, iterations) {
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new Uint8Array(saltHex.match(/.{2}/g).map((h) => parseInt(h, 16))), iterations: iterations || 100000, hash: 'SHA-256' }, key, 256);
   return hex(bits);
 }
+// نفس طريقة العميل: الـsalt بتاعه نص hex بيتاخد كـUTF-8 مش كبايتات
+async function pbkdf2Client(pin, saltHex, iterations) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: enc.encode(String(saltHex)), iterations: iterations || 100000, hash: 'SHA-256' }, key, 256);
+  return hex(bits);
+}
+
 async function hmac(secret, msg) {
   const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return hex(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
@@ -102,13 +109,16 @@ export default {
       if (url.pathname === '/setup' && request.method === 'POST') {
         if (!(await rateLimit(ip, 10))) return j({ error: 'too_many', code: 'rate_limited' }, 429, origin);
         const name = String(body.restaurantName || '').trim();
-        const user = String(body.username || '').trim();
-        const pin = String(body.pin || '');
-        if (!name || !user || !/^\d{4,8}$/.test(pin)) return j({ error: 'بيانات ناقصة أو كود غير صالح' }, 400, origin);
+        const user = String(body.username || '').trim().toLowerCase();
+        const secret = String(body.password || body.pin || '');
+        const isPassword = !!body.password;
+        if (!name || !user) return j({ error: 'بيانات ناقصة' }, 400, origin);
+        if (isPassword && secret.length < 8) return j({ error: 'الباسورد لازم ٨ حروف على الأقل' }, 400, origin);
+        if (!isPassword && !/^\d{4,8}$/.test(secret)) return j({ error: 'كود غير صالح' }, 400, origin);
         const rid = uid('r');
         const rc = code();
         const salt = randHex(16);
-        const hash = await pbkdf2(pin, salt);
+        const hash = await pbkdf2(secret, salt);
         const userId = uid('u');
         const devId = uid('d');
         const secret = randHex(32);
@@ -121,42 +131,86 @@ export default {
         return j({ ok: true, restaurantId: rid, restaurantCode: rc, deviceId: devId, deviceSecret: secret, user: { id: userId, username: user, role: 'manager' } }, 200, origin);
       }
 
-      // ---------- دخول جهاز تاني بكود المطعم ----------
+      // ---------- فتح جلسة على جهاز جديد (من غير كود مطعم) ----------
       if (url.pathname === '/join' && request.method === 'POST') {
         if (!(await rateLimit(ip, 20))) return j({ error: 'too_many', code: 'rate_limited' }, 429, origin);
-        const rc = String(body.restaurantCode || '').trim().toUpperCase();
-        const user = String(body.username || '').trim();
+        const username = String(body.username || '').trim().toLowerCase();
+        const password = String(body.password || '');
+        const name = String(body.name || '').trim();
         const pin = String(body.pin || '');
-        const rest = await env.DB.prepare('SELECT * FROM restaurants WHERE code = ?').bind(rc).first();
-        if (!rest) return j({ error: 'كود المطعم غلط', code: 'no_restaurant' }, 404, origin);
-        let u = await env.DB.prepare('SELECT * FROM users WHERE restaurant_id = ? AND username = ? AND active = 1').bind(rest.id, user).first();
-        if (u) {
-          const hash = await pbkdf2(pin, u.pin_salt);
-          if (hash !== u.pin_hash) return j({ error: 'الكود غلط', code: 'bad_pin' }, 401, origin);
-        } else {
-          // الموظف اللي المدير ضافه من شاشة المستخدمين بيوصل هنا عن طريق المزامنة
-          // (changes/entity=users) مش جدول users — بنتحقق من بصمة الكود اللي متخزنة معاه.
-          const row = await env.DB.prepare(
-            "SELECT op, payload FROM changes WHERE restaurant_id = ? AND entity = 'users'" +
-            " AND LOWER(json_extract(payload,'$.name')) = LOWER(?) ORDER BY seq DESC LIMIT 1"
-          ).bind(rest.id, user).first();
-          if (!row || row.op === 'delete') return j({ error: 'المستخدم مش موجود', code: 'no_user' }, 404, origin);
-          let p = {};
-          try { p = JSON.parse(row.payload) || {}; } catch (e) { p = {}; }
-          if (p.active === false) return j({ error: 'الحساب موقوف — كلم المدير', code: 'inactive' }, 403, origin);
-          const parts = String(p.pin || '').split('$');
-          if (parts.length !== 4 || parts[0] !== 'pbkdf2') return j({ error: 'المستخدم مش موجود', code: 'no_user' }, 404, origin);
-          // Cloudflare بيسمح بـ100,000 تكرار كحد أقصى — الأكواد الأقدم من كده لازم تتغير
-          if (Number(parts[1]) > 100000) return j({ error: 'الكود قديم — خلي المدير يعمل كود جديد للموظف', code: 'pin_legacy' }, 409, origin);
-          const hash2 = await pbkdf2(pin, parts[2], Number(parts[1]) || 100000);
-          if (hash2 !== parts[3]) return j({ error: 'الكود غلط', code: 'bad_pin' }, 401, origin);
-          u = { id: p.id, username: p.name, name: p.name, role: p.role || 'cashier' };
+        const legacyCode = String(body.restaurantCode || '').trim().toUpperCase();
+        let rest = null;
+        let u = null;
+
+        if (legacyCode) {
+          // توافق مع النسخ القديمة اللي لسه بتبعت كود المطعم
+          rest = await env.DB.prepare('SELECT * FROM restaurants WHERE code = ?').bind(legacyCode).first();
+          if (!rest) return j({ error: 'كود المطعم غلط', code: 'no_restaurant' }, 404, origin);
         }
+
+        if (password) {
+          // المدير: يوزر نيم + باسورد
+          const sqlM = 'SELECT * FROM users WHERE LOWER(username) = ? AND active = 1' + (rest ? ' AND restaurant_id = ?' : '') + ' ORDER BY updated_at DESC LIMIT 1';
+          const stM = env.DB.prepare(sqlM);
+          const row = rest ? await stM.bind(username, rest.id).first() : await stM.bind(username).first();
+          if (!row) return j({ error: 'اليوزر أو الباسورد غلط', code: 'no_user' }, 401, origin);
+          const hash = await pbkdf2(password, row.pin_salt);
+          if (hash !== row.pin_hash) return j({ error: 'اليوزر أو الباسورد غلط', code: 'bad_pin' }, 401, origin);
+          u = row;
+          rest = await env.DB.prepare('SELECT * FROM restaurants WHERE id = ?').bind(row.restaurant_id).first();
+        } else {
+          // الموظف: اسم + كود
+          if (!name || !pin) return j({ error: 'بيانات ناقصة' }, 400, origin);
+          if (rest) {
+            u = await env.DB.prepare('SELECT * FROM users WHERE restaurant_id = ? AND username = ? AND active = 1').bind(rest.id, name).first();
+            if (u) {
+              const hash = await pbkdf2(pin, u.pin_salt);
+              if (hash !== u.pin_hash) return j({ error: 'الكود غلط', code: 'bad_pin' }, 401, origin);
+            }
+          }
+          if (!u) {
+            // الموظفين بيتضافوا من الإعدادات وبيوصلوا عبر المزامنة (changes/entity=users)
+            const sqlC = "SELECT restaurant_id, op, payload FROM changes WHERE entity = 'users' AND LOWER(json_extract(payload,'$.name')) = LOWER(?)" + (rest ? ' AND restaurant_id = ?' : '') + ' ORDER BY seq DESC LIMIT 1';
+            const stC = env.DB.prepare(sqlC);
+            const row = rest ? await stC.bind(name, rest.id).first() : await stC.bind(name).first();
+            if (!row || row.op === 'delete') return j({ error: 'مفيش حساب بالاسم ده — كلم المدير يضيفك', code: 'no_user' }, 404, origin);
+            let p = {};
+            try { p = JSON.parse(row.payload) || {}; } catch (e) { p = {}; }
+            if (p.active === false) return j({ error: 'الحساب موقوف — كلم المدير', code: 'inactive' }, 403, origin);
+            const parts = String(p.pin || '').split('$');
+            if (parts.length !== 4 || parts[0] !== 'pbkdf2') return j({ error: 'مفيش حساب بالاسم ده — كلم المدير يضيفك', code: 'no_user' }, 404, origin);
+            if (Number(parts[1]) > 100000) return j({ error: 'الكود قديم — خلي المدير يعمل كود جديد للموظف', code: 'pin_legacy' }, 409, origin);
+            const hash2 = await pbkdf2Client(pin, parts[2], Number(parts[1]) || 100000);
+            if (hash2 !== parts[3]) return j({ error: 'الكود غلط', code: 'bad_pin' }, 401, origin);
+            rest = await env.DB.prepare('SELECT * FROM restaurants WHERE id = ?').bind(row.restaurant_id).first();
+            u = { id: p.id, username: p.name, name: p.name, role: p.role || 'cashier' };
+          }
+        }
+
+        if (!rest || !u) return j({ error: 'مفيش حساب مطابق', code: 'no_user' }, 404, origin);
         const devId = uid('d');
         const secret = randHex(32);
         const t = nowIso();
         await env.DB.prepare('INSERT INTO devices (id, restaurant_id, name, secret, created_at, last_seen, revoked) VALUES (?,?,?,?,?,?,0)').bind(devId, rest.id, body.deviceName || 'جهاز', secret, t, t).run();
-        return j({ ok: true, restaurantId: rest.id, restaurantName: rest.name, deviceId: devId, deviceSecret: secret, user: { id: u.id, username: u.username, name: u.name, role: u.role } }, 200, origin);
+        return j({ ok: true, restaurantId: rest.id, restaurantCode: rest.code, restaurantName: rest.name, deviceId: devId, deviceSecret: secret, user: { id: u.id, username: u.username, name: u.name || u.username, role: u.role } }, 200, origin);
+      }
+
+      // ---------- ترحيل حساب المدير لباسورد ----------
+      if (url.pathname === '/manager-credentials' && request.method === 'POST') {
+        const auth = await deviceAuth(request, env, text);
+        if (auth.error) return j({ error: auth.error }, 401, origin);
+        const username = String(body.username || '').trim().toLowerCase();
+        const password = String(body.password || '');
+        if (!/^[a-z0-9._-]{3,24}$/.test(username)) return j({ error: 'يوزر نيم غير صالح' }, 400, origin);
+        if (password.length < 8) return j({ error: 'الباسورد لازم ٨ حروف على الأقل' }, 400, origin);
+        const me = await env.DB.prepare("SELECT * FROM users WHERE restaurant_id = ? AND role = 'manager' ORDER BY updated_at LIMIT 1").bind(auth.device.restaurant_id).first();
+        if (!me) return j({ error: 'no_manager' }, 404, origin);
+        const clash = await env.DB.prepare('SELECT id FROM users WHERE LOWER(username) = ? AND id != ?').bind(username, me.id).first();
+        if (clash) return j({ error: 'اليوزر نيم ده مستخدم بالفعل' }, 409, origin);
+        const salt = randHex(16);
+        const hash = await pbkdf2(password, salt);
+        await env.DB.prepare('UPDATE users SET username = ?, pin_hash = ?, pin_salt = ?, updated_at = ? WHERE id = ?').bind(username, hash, salt, nowIso(), me.id).run();
+        return j({ ok: true, id: me.id, username: username }, 200, origin);
       }
 
       // ---------- من هنا لازم توقيع الجهاز ----------

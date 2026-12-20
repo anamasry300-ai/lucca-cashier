@@ -136,29 +136,98 @@
         return String(pin);
     }
 
+    // ================= كلمة سر المدير =================
+    const WEAK_PASSWORDS = ['password', '12345678', '123456789', 'qwertyui', 'admin123', 'iloveyou', '11111111', '00000000', 'lucca123', 'lucca2024'];
+
+    /** باسورد قوي: ٨ حروف على الأقل، فيه حرف وفيه رقم، ومش من الكلمات الشائعة. */
+    function isWeakPassword(pw) {
+        const p = String(pw || '');
+        if (p.length < 8) return true;
+        if (!/[A-Za-z\u0600-\u06FF]/.test(p)) return true;
+        if (!/[0-9]/.test(p)) return true;
+        if (/^(.)\1+$/.test(p)) return true;
+        if (WEAK_PASSWORDS.indexOf(p.toLowerCase()) !== -1) return true;
+        return false;
+    }
+    function assertStrongPassword(pw) {
+        if (isWeakPassword(pw)) throw new Error('الباسورد ضعيف — ٨ حروف على الأقل وفيه حروف وأرقام (زي: Lucca2026)');
+        return String(pw);
+    }
+
+    /** يوزر نيم: ٣ حروف على الأقل، حروف إنجليزي/أرقام ونقطة أو شرطة، من غير مسافات. */
+    function normalizeUsername(u) { return String(u || '').trim().toLowerCase(); }
+    function assertUsername(u) {
+        const n = normalizeUsername(u);
+        if (!/^[a-z0-9._-]{3,24}$/.test(n)) throw new Error('اليوزر نيم لازم ٣–٢٤ حرف إنجليزي أو أرقام (ممكن . أو -)');
+        return n;
+    }
+
     // ================= الدخول والخروج =================
     async function hasUsers() {
         return (await Repo.countUsers()) > 0;
     }
 
-    /** أول تشغيل: إنشاء حساب المدير. */
-    async function createFirstManager({ name, pin }) {
+    /** أول تشغيل: إنشاء حساب المدير (يوزر نيم + باسورد). */
+    async function createFirstManager({ name, username, password }) {
         if (await hasUsers()) throw new Error('فيه حساب مدير بالفعل');
         const n = String(name || '').trim();
         if (n.length < 2) throw new Error('اكتب اسم صحيح');
-        if (!/^\d{4,8}$/.test(String(pin || ''))) throw new Error('الكود لازم من ٤ لـ ٨ أرقام');
-        assertStrongPin(pin);
+        const un = assertUsername(username);
+        assertStrongPassword(password);
         const user = {
             id: 'u-' + Date.now().toString(36),
             name: n,
+            username: un,
             role: 'manager',
             active: true,
-            pin: await makePinRecord(pin),
+            pin: await makePinRecord(password),
+            credential: 'password',
             createdAt: new Date().toISOString()
         };
         await Repo.saveUser(user);
         startSession(user);
         return user;
+    }
+
+    /** دخول المدير بيوزر نيم وباسورد. */
+    async function loginManager(username, password) {
+        const un = normalizeUsername(username);
+        const user = await Repo.findUserByUsername(un);
+        if (!user) throw new Error('اليوزر أو الباسورد غلط');
+        if (user.active === false) throw new Error('الحساب موقوف — كلم المدير');
+        if (user.role !== 'manager') throw new Error('اليوزر أو الباسورد غلط');
+        const ok = await verifyPin(password, user.pin);
+        if (!ok) throw new Error('اليوزر أو الباسورد غلط');
+        startSession(user);
+        return user;
+    }
+
+    /**
+     * ترحيل حساب المدير القديم (كود ٤–٨ أرقام) لكلمة سر مرة واحدة،
+     * من غير ما يفقد أي بيانات: نفس سجل المستخدم بيتحدّث.
+     */
+    async function upgradeManagerToPassword({ userId, username, password }) {
+        const user = await Repo.getUser(userId);
+        if (!user) throw new Error('الحساب مش موجود');
+        if (user.role !== 'manager') throw new Error('الحساب ده مش مدير');
+        const un = assertUsername(username);
+        const other = await Repo.findUserByUsername(un);
+        if (other && other.id !== user.id) throw new Error('اليوزر نيم ده مستخدم بالفعل');
+        assertStrongPassword(password);
+        user.username = un;
+        user.pin = await makePinRecord(password);
+        user.credential = 'password';
+        user.updatedAt = new Date().toISOString();
+        await Repo.saveUser(user);
+        if (current && current.userId === user.id) startSession(user);
+        return user;
+    }
+
+    /** محتاج ترحيل؟ (مدير قديم من غير يوزر نيم) */
+    async function managerNeedsUpgrade() {
+        const users = await Repo.listUsers();
+        // أي حساب مدير نشط لسه من غير يوزر نيم محتاج ترحيل
+        return users.find((u) => u.role === 'manager' && u.active !== false && !u.username) || null;
     }
 
     async function login(name, pin) {
@@ -270,6 +339,13 @@
         hasUsers,
         createFirstManager,
         login,
+        loginManager,
+        upgradeManagerToPassword,
+        managerNeedsUpgrade,
+        assertStrongPassword,
+        isWeakPassword,
+        assertUsername,
+        normalizeUsername,
         logout,
         refreshRole,
         resume,

@@ -64,7 +64,7 @@
             restaurantName: info.restaurantName,
             username: info.username,
             displayName: info.displayName || info.username,
-            pin: info.pin,
+            password: info.password,
             deviceName: info.deviceName || 'الجهاز الرئيسي'
         }, { noAuth: true });
         await saveCfg({
@@ -80,16 +80,25 @@
         return data;
     }
 
+    /**
+     * فتح جلسة على جهاز جديد — من غير كود مطعم.
+     * المدير: { username, password } · الموظف: { name, pin }
+     */
     async function join(info) {
-        const data = await call('/join', {
-            restaurantCode: info.restaurantCode,
-            username: info.username,
-            pin: info.pin,
-            deviceName: info.deviceName || 'جهاز'
-        }, { noAuth: true });
+        const payload = {
+            deviceName: info.deviceName || (navigator.userAgent.indexOf('Mobile') !== -1 ? 'موبايل' : 'جهاز')
+        };
+        if (info.password) {
+            payload.username = info.username;
+            payload.password = info.password;
+        } else {
+            payload.name = info.name;
+            payload.pin = info.pin;
+        }
+        const data = await call('/join', payload, { noAuth: true });
         await saveCfg({
             restaurantId: data.restaurantId,
-            restaurantCode: info.restaurantCode.toUpperCase(),
+            restaurantCode: data.restaurantCode || '',
             restaurantName: data.restaurantName || '',
             deviceId: data.deviceId,
             deviceSecret: data.deviceSecret,
@@ -98,6 +107,11 @@
             migrated: false
         });
         return data;
+    }
+
+    /** بعد ترحيل حساب المدير لباسورد: بنبلّغ السيرفر باليوزر والباسورد الجديد. */
+    async function setManagerCredentials({ username, password }) {
+        return call('/manager-credentials', { username: username, password: password });
     }
 
     async function login(username, pin) {
@@ -234,7 +248,7 @@
     async function users() { return call('/users'); }
 
     global.LuccaSync = {
-        setup, join, login, syncNow, start, stop, devices, revoke, users,
+        setup, join, login, setManagerCredentials, syncNow, start, stop, devices, revoke, users,
         config: cfg, updatePill,
         _sign: hmac,   // للاختبارات: نفس دالة التوقيع المستخدمة في كل طلب
         state: () => ({ busy: busy, lastError: lastError })

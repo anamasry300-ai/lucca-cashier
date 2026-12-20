@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.10.2">
+<link rel="stylesheet" href="app.css?v=2.11.0">
 </head>
 <body>
 
@@ -443,47 +443,63 @@
 
         <div id="authSetup" hidden>
             <h2>أول تشغيل — إنشاء حساب المدير</h2>
-            <p class="muted">الحساب ده بيدير المنيو والأسعار والتقارير والمستخدمين.</p>
+            <p class="muted">حساب مدير واحد بس. هو اللي يضيف الموظفين من الإعدادات.</p>
             <label>اسم الكافيه
                 <input type="text" id="setupRestaurant" placeholder="مثلاً: لوكا كافيه">
             </label>
             <label>اسم المدير
                 <input type="text" id="setupName" placeholder="اسمك">
             </label>
-            <label>كود الدخول (٤–٨ أرقام)
-                <input type="password" id="setupPin" inputmode="numeric" placeholder="••••">
+            <label>اليوزر نيم
+                <input type="text" id="setupUsername" autocapitalize="none" autocomplete="username" placeholder="مثال: ahmed">
             </label>
-            <label>تأكيد الكود
-                <input type="password" id="setupPin2" inputmode="numeric" placeholder="••••">
+            <label>الباسورد (٨ حروف على الأقل، حروف وأرقام)
+                <input type="password" id="setupPassword" autocomplete="new-password" placeholder="••••••••">
+            </label>
+            <label>تأكيد الباسورد
+                <input type="password" id="setupPassword2" autocomplete="new-password" placeholder="••••••••">
             </label>
             <button class="btn pay" id="btnSetup" type="button">إنشاء الحساب وابدأ</button>
-            <button class="btn ghost" id="btnShowJoin" type="button">عندي كود مطعم — انضم لجهاز تاني</button>
         </div>
 
-        <div id="authJoin" hidden>
-            <h2>الانضمام لمطعم موجود</h2>
-            <p class="muted">هات كود المطعم من المدير (زي: AB12-CD34)، وادخل بنفس اسمك وكودك.</p>
-            <label>كود المطعم
-                <input type="text" id="joinCode" placeholder="AB12-CD34" autocomplete="off">
+        <div id="authMigrate" hidden>
+            <h2>حوّل حسابك لباسورد</h2>
+            <p class="muted">حساب المدير بقى بيوزر نيم وباسورد بدل الكود. بياناتك كلها زي ما هي — دي خطوة مرة واحدة بس.</p>
+            <label>اليوزر نيم
+                <input type="text" id="migUsername" autocapitalize="none" autocomplete="username" placeholder="مثال: ahmed">
             </label>
-            <label>اسمك
-                <input type="text" id="joinName" placeholder="اسمك">
+            <label>الباسورد الجديد (٨ حروف على الأقل)
+                <input type="password" id="migPassword" autocomplete="new-password" placeholder="••••••••">
             </label>
-            <label>كود الدخول
-                <input type="password" id="joinPin" inputmode="numeric" placeholder="••••">
+            <label>تأكيد الباسورد
+                <input type="password" id="migPassword2" autocomplete="new-password" placeholder="••••••••">
             </label>
-            <button class="btn pay" id="btnJoin" type="button">انضم وابدأ</button>
-            <button class="btn ghost" id="btnBackSetup" type="button">رجوع</button>
+            <button class="btn pay" id="btnMigrate" type="button">تحويل الحساب وابدأ</button>
+            <p class="muted">هتحتاج الباسورد ده بعد كده في أي جهاز جديد.</p>
         </div>
 
         <div id="authLogin" hidden>
             <h2 id="authLoginTitle">تسجيل الدخول</h2>
-            <label>الاسم
-                <input type="text" id="loginName" autocomplete="username" placeholder="اسمك">
-            </label>
-            <label>الكود
-                <input type="password" id="loginPin" inputmode="numeric" autocomplete="current-password" placeholder="••••">
-            </label>
+            <div class="cat-tabs" id="loginTabs" style="margin-bottom:10px">
+                <button class="cat-tab active" id="tabEmployee" type="button">👤 موظف</button>
+                <button class="cat-tab" id="tabManager" type="button">🔑 مدير</button>
+            </div>
+            <div id="loginEmployeeBox">
+                <label>الاسم
+                    <input type="text" id="loginName" autocomplete="username" placeholder="اسمك">
+                </label>
+                <label>الكود (٤–٨ أرقام)
+                    <input type="password" id="loginPin" inputmode="numeric" autocomplete="current-password" placeholder="••••">
+                </label>
+            </div>
+            <div id="loginManagerBox" hidden>
+                <label>اليوزر نيم
+                    <input type="text" id="loginUsername" autocapitalize="none" autocomplete="username" placeholder="مثال: ahmed">
+                </label>
+                <label>الباسورد
+                    <input type="password" id="loginPassword" autocomplete="current-password" placeholder="••••••••">
+                </label>
+            </div>
             <button class="btn pay" id="btnLogin" type="button">دخول</button>
             <p class="muted" id="authHint"></p>
         </div>
@@ -502,17 +518,17 @@
 <div id="toast" class="toast" hidden></div>
 <div id="luccaPrintStage" class="lucca-print-stage" aria-hidden="true"></div>
 
-<script src="format.js?v=2.10.2"></script>
-<script src="menu.js?v=2.10.2"></script>
-<script src="db.js?v=2.10.2"></script>
-<script src="auth.js?v=2.10.2"></script>
-<script src="services.js?v=2.10.2"></script>
-<script src="printer.js?v=2.10.2"></script>
-<script src="stock.js?v=2.10.2"></script>
-<script src="batman.js?v=2.10.2"></script>
-<script src="sync.js?v=2.10.2"></script>
-<script src="vendor/qrcode.js?v=2.10.2"></script>
-<script src="receipt.js?v=2.10.2"></script>
-<script src="app.js?v=2.10.2"></script>
+<script src="format.js?v=2.11.0"></script>
+<script src="menu.js?v=2.11.0"></script>
+<script src="db.js?v=2.11.0"></script>
+<script src="auth.js?v=2.11.0"></script>
+<script src="services.js?v=2.11.0"></script>
+<script src="printer.js?v=2.11.0"></script>
+<script src="stock.js?v=2.11.0"></script>
+<script src="batman.js?v=2.11.0"></script>
+<script src="sync.js?v=2.11.0"></script>
+<script src="vendor/qrcode.js?v=2.11.0"></script>
+<script src="receipt.js?v=2.11.0"></script>
+<script src="app.js?v=2.11.0"></script>
 </body>
 </html>
