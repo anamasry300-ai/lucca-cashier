@@ -534,26 +534,93 @@
         async stocktakeById(id) { guardManager(); return Repo.getStocktake(id); }
     };
 
+    const SupplierService = {
+        async list() {
+            guardLogin();
+            const rows = await Repo.listSuppliers();
+            return rows.sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+        },
+
+        async save(input) {
+            guardManager();
+            const name = String((input && input.name) || '').trim();
+            if (name.length < 2) fail('اكتب اسم المورد');
+            const phone = String((input && input.phone) || '').trim();
+            if (phone && !/^[0-9+\-\s]{6,20}$/.test(phone)) fail('رقم التليفون غير صالح');
+            const existing = input.id ? (await Repo.listSuppliers()).find((x) => x.id === input.id) : null;
+            if (!existing) {
+                const clash = (await Repo.listSuppliers()).find((x) => normalizeText(x.name) === normalizeText(name));
+                if (clash) fail('فيه مورد بنفس الاسم');
+            }
+            const sup = {
+                id: existing ? existing.id : ('sup-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)),
+                name: name,
+                phone: phone,
+                notes: String((input && input.notes) || '').trim(),
+                active: true,
+                updatedAt: new Date().toISOString()
+            };
+            return Repo.saveSupplier(sup);
+        },
+
+        /** أرصدة الموردين: إجمالي الفواتير − المدفوع = المتبقي. */
+        async balances() {
+            guardLogin();
+            const rows = await Repo.supplierSummary();
+            return rows.sort((a, b) => (b.due - a.due) || String(a.name).localeCompare(String(b.name), 'ar'));
+        }
+    };
+
     const PurchaseService = {
         async list(limit) { guardLogin(); return Repo.listPurchases(limit); },
 
-        /** تسجيل فاتورة مشتريات: بتزوّد المخزون وتحسب متوسط التكلفة. */
-        async create({ supplierId, invoiceNo, items }) {
+        /**
+         * تسجيل فاتورة مشتريات (نقدي أو آجل):
+         * - سعر الوحدة الأساسي = إجمالي البند ÷ الكمية (بيتخزن مع البند).
+         * - الآجل بيتسجل بمتبقي ودفعة أولى اختيارية وتاريخ استحقاق.
+         * - المخزون ومتوسط التكلفة بيتحدّثوا في نفس المعاملة (db.createPurchase).
+         */
+        async create({ supplierId, invoiceNo, invoiceDate, dueDate, payType, items, paid, note }) {
             guardManager();
+            const type = payType === 'credit' ? 'credit' : 'cash';
+            const sid = supplierId || null;
+            if (type === 'credit' && !sid) fail('الفاتورة الآجلة لازم يكون لها مورد');
             const lines = (items || []).filter((l) => l && l.ingredientId && Number(l.qty) > 0);
             if (!lines.length) fail('ضيف بند واحد على الأقل');
-            const clean = lines.map((l) => ({
-                ingredientId: l.ingredientId,
-                qty: validate.money(l.qty, 'الكمية'),
-                unitCost: validate.money(l.unitCost, 'سعر الوحدة')
-            }));
-            const total = clean.reduce((sum, l) => sum + l.qty * l.unitCost, 0);
-            return Repo.createPurchase({
-                supplierId: supplierId || null,
-                invoiceNo: String(invoiceNo || '').trim(),
-                items: clean,
-                total: Math.round(total * 100) / 100
+            const clean = lines.map((l) => {
+                const qty = validate.money(l.qty, 'الكمية');
+                if (qty <= 0) fail('الكمية لازم تكون أكبر من صفر');
+                const inputCost = validate.money(l.unitCost, 'سعر الوحدة');
+                const lineTotal = Math.round((l.lineTotal != null ? validate.money(l.lineTotal, 'إجمالي البند') : qty * inputCost) * 100) / 100;
+                // سعر الوحدة الفعلي بعد أي خصم على البند — هو اللي بيتقارن بيه في تنبيهات الأسعار
+                const unitPrice = Math.round((lineTotal / qty) * 10000) / 10000;
+                return { ingredientId: l.ingredientId, qty: qty, unitCost: unitPrice, inputCost: inputCost, lineTotal: lineTotal, unitPrice: unitPrice };
             });
+            const total = Math.round(clean.reduce((sum, l) => sum + l.lineTotal, 0) * 100) / 100;
+            let paidAmount = type === 'cash' ? total : Math.round(validate.money(paid || 0, 'المدفوع') * 100) / 100;
+            if (paidAmount > total + 0.009) fail('المدفوع أكبر من إجمالي الفاتورة');
+            const now = new Date().toISOString();
+            return Repo.createPurchase({
+                supplierId: sid,
+                invoiceNo: String(invoiceNo || '').trim(),
+                invoiceDate: invoiceDate || null,
+                dueDate: type === 'credit' ? (dueDate || null) : null,
+                payType: type,
+                items: clean,
+                total: total,
+                paid: paidAmount,
+                payments: paidAmount > 0 ? [{ id: 'pp-' + Date.now().toString(36), at: now, amount: paidAmount, method: 'cash', note: type === 'cash' ? 'دفع نقدي' : 'دفعة أولى' }] : [],
+                note: String(note || '').trim()
+            });
+        },
+
+        /** دفعة على فاتورة آجلة (كاملة أو جزئية). */
+        async pay(purchaseId, amount, method, note) {
+            guardManager();
+            if (!purchaseId) fail('اختار الفاتورة');
+            const value = validate.money(amount, 'المبلغ');
+            if (value <= 0) fail('المبلغ لازم يكون أكبر من صفر');
+            return Repo.addPurchasePayment(purchaseId, { amount: value, method: method || 'cash', note: note || '' });
         }
     };
 
@@ -795,6 +862,7 @@
         users: UsersService,
         inventory: InventoryService,
         purchases: PurchaseService,
+        suppliers: SupplierService,
         cost: CostService,
         order: OrderService,
         text: { normalize: normalizeText },

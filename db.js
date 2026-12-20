@@ -1370,10 +1370,10 @@
     async function createPurchase(purchase) {
         return run(['purchases', 'ingredients', 'stock_moves', 'outbox', 'audit'], 'readwrite', async (s) => {
             const now = new Date();
-            const doc = Object.assign({}, purchase, {
+            const doc = Object.assign({ paid: 0, payments: [], payType: 'cash' }, purchase, {
                 id: purchase.id || uid('pur'),
                 at: now.toISOString(),
-                day: dayKey(now),
+                day: purchase.day || dayKey(now),
                 by: actor()
             });
             s.purchases.put(doc);
@@ -1396,6 +1396,62 @@
             s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'purchase.create', orderId: doc.id, detail: 'total ' + doc.total, by: actor() });
             return doc;
         });
+    }
+
+    /** دفعة على فاتورة مشتريات (كاملة أو جزئية) — بتتسجل في الفاتورة وفي طابور المزامنة. */
+    async function addPurchasePayment(purchaseId, payment) {
+        return run(['purchases', 'outbox', 'audit'], 'readwrite', async (s) => {
+            const p = await reqToPromise(s.purchases.get(purchaseId));
+            if (!p) throw new Error('الفاتورة مش موجودة');
+            const amount = Math.round((Number(payment && payment.amount) || 0) * 100) / 100;
+            if (!(amount > 0)) throw new Error('المبلغ لازم يكون أكبر من صفر');
+            const total = Math.round((Number(p.total) || 0) * 100) / 100;
+            const paid = Math.round(((Number(p.paid) || 0) + amount) * 100) / 100;
+            if (paid > total + 0.009) throw new Error('المبلغ أكبر من المتبقي على الفاتورة');
+            p.paid = paid;
+            p.payments = (p.payments || []).concat([{
+                id: uid('pp'),
+                at: new Date().toISOString(),
+                amount: amount,
+                method: (payment && payment.method) || 'cash',
+                note: String((payment && payment.note) || '')
+            }]);
+            s.purchases.put(p);
+            const now = new Date();
+            s.outbox.put({ id: uid('ob'), entity: 'purchases', entityId: p.id, op: 'upsert', payload: p, at: now.toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'purchase.payment', orderId: p.id, detail: 'paid ' + amount, by: actor() });
+            return p;
+        });
+    }
+
+    /** رصيد كل مورد: إجمالي الفواتير، المدفوع، المتبقي، وأقدم تاريخ استحقاق. */
+    async function supplierSummary() {
+        const db = await openDb();
+        const tx = db.transaction(['suppliers', 'purchases'], 'readonly');
+        const sups = await reqToPromise(tx.objectStore('suppliers').getAll());
+        const purs = await reqToPromise(tx.objectStore('purchases').getAll());
+        const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+        const map = {};
+        sups.forEach((sp) => {
+            map[sp.id] = { id: sp.id, name: sp.name, phone: sp.phone || '', notes: sp.notes || '', invoices: 0, total: 0, paid: 0, due: 0, lastAt: null, oldestDue: null };
+        });
+        purs.forEach((p) => {
+            const sid = p.supplierId || '__none';
+            if (!map[sid]) map[sid] = { id: sid, name: 'بدون مورد', phone: '', notes: '', invoices: 0, total: 0, paid: 0, due: 0, lastAt: null, oldestDue: null };
+            const m = map[sid];
+            const t = r2(p.total);
+            const pd = r2(p.paid);
+            m.invoices += 1;
+            m.total = r2(m.total + t);
+            m.paid = r2(m.paid + pd);
+            m.due = r2(m.due + (t - pd));
+            if (!m.lastAt || String(p.at || '') > m.lastAt) m.lastAt = p.at || null;
+            if (t - pd > 0.009) {
+                const d = p.dueDate || p.day || '';
+                if (d && (!m.oldestDue || d < m.oldestDue)) m.oldestDue = d;
+            }
+        });
+        return Object.keys(map).map((k) => map[k]);
     }
 
     async function adjustStock(ingredientId, delta, reason) {
@@ -1593,6 +1649,8 @@
         saveSupplier,
         listPurchases,
         createPurchase,
+        addPurchasePayment,
+        supplierSummary,
         adjustStock,
         listRecipes,
         saveRecipe,
