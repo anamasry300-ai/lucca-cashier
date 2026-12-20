@@ -13,7 +13,7 @@
     'use strict';
 
     const DB_NAME = 'lucca_cashier';
-    const DB_VERSION = 5;
+    const DB_VERSION = 6;
     let upgradeFrom = 0;   // لو الداتابيز اتحدّثت من إصدار قديم، بناخد نسخة أمان بعد الفتح
 
     const STORE_DEFS = [
@@ -33,6 +33,7 @@
         { name: 'shifts', keyPath: 'id', indexes: [['openedAt', 'openedAt']] },
         { name: 'outbox', keyPath: 'id', indexes: [['synced', 'synced']] },
         { name: 'stocktakes', keyPath: 'id', indexes: [['day', 'day']] },
+        { name: 'price_alerts', keyPath: 'id', indexes: [['ingredientId', 'ingredientId'], ['at', 'at'], ['resolved', 'resolved']] },
         { name: 'snapshots', keyPath: 'id' },
         { name: 'audit', keyPath: 'id', indexes: [['at', 'at']] },
         { name: 'voice_queue', keyPath: 'id', indexes: [['at', 'at']] }
@@ -1454,6 +1455,65 @@
         return Object.keys(map).map((k) => map[k]);
     }
 
+    // ---------- تنبيهات الأسعار (باتمان) ----------
+    /** كل بنود الشراء لصنف واحد، الأحدث الأول — أساس مقارنة الأسعار. */
+    async function ingredientPurchaseLines(ingredientId) {
+        const db = await openDb();
+        const tx = db.transaction('purchases', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('purchases').getAll());
+        const out = [];
+        rows.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+        rows.forEach((p) => {
+            (p.items || []).forEach((line) => {
+                if (line.ingredientId !== ingredientId) return;
+                out.push({
+                    purchaseId: p.id,
+                    at: p.at,
+                    day: p.day,
+                    supplierId: p.supplierId || null,
+                    invoiceNo: p.invoiceNo || '',
+                    qty: Number(line.qty) || 0,
+                    unitPrice: Number(line.unitPrice != null ? line.unitPrice : line.unitCost) || 0,
+                    lineTotal: Number(line.lineTotal != null ? line.lineTotal : (line.qty || 0) * (line.unitCost || 0)) || 0
+                });
+            });
+        });
+        return out;
+    }
+
+    async function savePriceAlert(alert) {
+        return run(['price_alerts', 'outbox'], 'readwrite', (s) => {
+            s.price_alerts.put(alert);
+            s.outbox.put({ id: uid('ob'), entity: 'price_alerts', entityId: alert.id, op: 'upsert', payload: alert, at: new Date().toISOString(), synced: 0 });
+            return alert;
+        });
+    }
+
+    async function listPriceAlerts(opts) {
+        const db = await openDb();
+        const tx = db.transaction('price_alerts', 'readonly');
+        const rows = await reqToPromise(tx.objectStore('price_alerts').getAll());
+        const onlyOpen = !opts || opts.unresolvedOnly !== false;
+        const list = onlyOpen ? rows.filter((a) => !a.resolved) : rows;
+        return list.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+    }
+
+    async function resolvePriceAlert(id, decision, note) {
+        return run(['price_alerts', 'outbox', 'audit'], 'readwrite', async (s) => {
+            const a = await reqToPromise(s.price_alerts.get(id));
+            if (!a) throw new Error('التنبيه مش موجود');
+            a.decision = decision || 'noted';
+            a.note = String(note || '');
+            a.resolved = true;
+            a.resolvedAt = new Date().toISOString();
+            s.price_alerts.put(a);
+            const now = new Date();
+            s.outbox.put({ id: uid('ob'), entity: 'price_alerts', entityId: a.id, op: 'upsert', payload: a, at: now.toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'price_alert.resolve', orderId: a.id, detail: a.kind + ' ' + a.decision + ' ' + a.note, by: actor() });
+            return a;
+        });
+    }
+
     async function adjustStock(ingredientId, delta, reason) {
         return run(['ingredients', 'stock_moves', 'outbox'], 'readwrite', async (s) => {
             const ing = await reqToPromise(s.ingredients.get(ingredientId));
@@ -1651,6 +1711,10 @@
         createPurchase,
         addPurchasePayment,
         supplierSummary,
+        ingredientPurchaseLines,
+        savePriceAlert,
+        listPriceAlerts,
+        resolvePriceAlert,
         adjustStock,
         listRecipes,
         saveRecipe,

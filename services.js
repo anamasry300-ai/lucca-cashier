@@ -40,6 +40,12 @@
             .trim();
     }
 
+    /** فلوس مختصرة للرسائل: ٣٨٠ بدل ٣٨٠٫٠٠ ج.م */
+    function money0(n) {
+        const v = Math.round(Number(n) || 0);
+        return String(v);
+    }
+
     const validate = {
         tableId(tableId) {
             if (tableId == null) return null;
@@ -600,7 +606,7 @@
             let paidAmount = type === 'cash' ? total : Math.round(validate.money(paid || 0, 'المدفوع') * 100) / 100;
             if (paidAmount > total + 0.009) fail('المدفوع أكبر من إجمالي الفاتورة');
             const now = new Date().toISOString();
-            return Repo.createPurchase({
+            const doc = await Repo.createPurchase({
                 supplierId: sid,
                 invoiceNo: String(invoiceNo || '').trim(),
                 invoiceDate: invoiceDate || null,
@@ -612,6 +618,10 @@
                 payments: paidAmount > 0 ? [{ id: 'pp-' + Date.now().toString(36), at: now, amount: paidAmount, method: 'cash', note: type === 'cash' ? 'دفع نقدي' : 'دفعة أولى' }] : [],
                 note: String(note || '').trim()
             });
+            // باتمان بيقارن أسعار البنود ويحفظ التنبيهات اللي محتاجة سؤال
+            let alerts = [];
+            try { alerts = await PriceService.checkAndSave(doc); } catch (e) { alerts = []; }
+            return Object.assign({}, doc, { alerts: alerts });
         },
 
         /** دفعة على فاتورة آجلة (كاملة أو جزئية). */
@@ -621,6 +631,174 @@
             const value = validate.money(amount, 'المبلغ');
             if (value <= 0) fail('المبلغ لازم يكون أكبر من صفر');
             return Repo.addPurchasePayment(purchaseId, { amount: value, method: method || 'cash', note: note || '' });
+        }
+    };
+
+    // ================= تنبيهات الأسعار (باتمان) =================
+    const PRICE_ALERT_DEFAULTS = { thresholdPct: 10, lookback: 20, repeatWindowDays: 30 };
+
+    const PriceService = {
+        async settings() {
+            const out = Object.assign({}, PRICE_ALERT_DEFAULTS);
+            for (const k of Object.keys(PRICE_ALERT_DEFAULTS)) {
+                const v = await Repo.getSetting('priceAlert.' + k, null);
+                if (v != null) out[k] = Number(v);
+            }
+            return out;
+        },
+
+        async saveSettings({ thresholdPct }) {
+            guardManager();
+            const n = validate.money(thresholdPct, 'نسبة التنبيه');
+            if (n <= 0 || n > 100) fail('نسبة التنبيه لازم تكون بين ١ و١٠٠');
+            await Repo.setSetting('priceAlert.thresholdPct', n);
+            return PriceService.settings();
+        },
+
+        /**
+         * تحليل سعر بند واحد مقابل تاريخ شراء نفس الصنف:
+         * متوسط التكلفة، آخر سعر، أرخص سعر مسجّل، موردين تانيين، والكمية مقابل الفلوس.
+         */
+        async analyzeLine({ ingredientId, qty, unitPrice, supplierId, excludePurchaseId, name }) {
+            const cfg = await PriceService.settings();
+            const th = Number(cfg.thresholdPct) / 100;
+            const all = await Repo.ingredientPurchaseLines(ingredientId);
+            const history = all.filter((l) => l.purchaseId !== excludePurchaseId).slice(-Math.max(1, cfg.lookback));
+            if (!history.length) return [];
+            const alerts = [];
+            const label = name || 'الصنف';
+            const r2 = (n) => Math.round(n * 100) / 100;
+
+            const totalQty = history.reduce((a, l) => a + l.qty, 0);
+            const totalCost = history.reduce((a, l) => a + l.lineTotal, 0);
+            const prevAvg = totalQty > 0 ? totalCost / totalQty : 0;
+            const last = history[history.length - 1];
+            const cheapest = history.reduce((m, l) => (l.unitPrice < m.unitPrice ? l : m), history[0]);
+
+            if (prevAvg > 0 && unitPrice > prevAvg * (1 + th)) {
+                alerts.push({
+                    kind: 'above_avg',
+                    severity: 'high',
+                    message: label + ' بقى بـ' + money0(unitPrice) + ' بدل ' + money0(prevAvg) + ' (متوسط آخر ' + history.length + ' شراءات) — جبته أغلى ليه؟',
+                    refPrice: r2(prevAvg)
+                });
+            }
+            if (last && last.unitPrice > 0 && unitPrice > last.unitPrice * (1 + th) && (!prevAvg || unitPrice <= prevAvg * (1 + th))) {
+                alerts.push({
+                    kind: 'above_last',
+                    severity: 'med',
+                    message: label + ' أغلى من آخر شراء بـ' + Math.round(((unitPrice / last.unitPrice) - 1) * 100) + '% (' + money0(last.unitPrice) + ' → ' + money0(unitPrice) + ')',
+                    refPrice: r2(last.unitPrice)
+                });
+            }
+            if (cheapest && cheapest.unitPrice > 0 && cheapest.unitPrice < unitPrice * (1 - th) && cheapest.supplierId !== supplierId) {
+                alerts.push({
+                    kind: 'cheaper_elsewhere',
+                    severity: 'med',
+                    message: label + ' كان بـ' + money0(cheapest.unitPrice) + ' من مورد تاني — فرق ' + Math.round(((unitPrice / cheapest.unitPrice) - 1) * 100) + '%',
+                    refPrice: r2(cheapest.unitPrice)
+                });
+            }
+            if (last && last.qty > 0 && qty <= last.qty * 0.95) {
+                const lastMoney = last.lineTotal;
+                const nowMoney = qty * unitPrice;
+                // «كمية أقل بنفس الفلوس» = دفعت نفس المبلغ (أو أكتر) وخدت أقل
+                if (lastMoney > 0 && nowMoney >= lastMoney * 0.98) {
+                    alerts.push({
+                        kind: 'less_qty_same_money',
+                        severity: 'high',
+                        message: 'خدت ' + r2(qty) + ' بدل ' + r2(last.qty) + ' بنفس الفلوس تقريبًا (' + money0(nowMoney) + ' مقابل ' + money0(lastMoney) + ')',
+                        refPrice: r2(lastMoney)
+                    });
+                }
+            }
+            if (history.length >= 2) {
+                const a = history[history.length - 2].unitPrice;
+                const b = last.unitPrice;
+                if (a < b && b < unitPrice) {
+                    alerts.push({
+                        kind: 'three_rises',
+                        severity: 'high',
+                        message: label + ' بيغلى ٣ مرات ورا بعض (' + money0(a) + ' → ' + money0(b) + ' → ' + money0(unitPrice) + ')',
+                        refPrice: r2(a)
+                    });
+                }
+            }
+            if (supplierId && history.length >= 3) {
+                const mine = history.filter((l) => l.supplierId === supplierId);
+                if (mine.length >= 2) {
+                    const mineAvg = mine.reduce((sum, l) => sum + l.lineTotal, 0) / Math.max(1, mine.reduce((sum, l) => sum + l.qty, 0));
+                    if (mineAvg > prevAvg * (1 + th)) {
+                        alerts.push({
+                            kind: 'expensive_supplier',
+                            severity: 'med',
+                            message: 'المورد ده بيبيع ' + label + ' أغلى من المتوسط بـ' + Math.round(((mineAvg / prevAvg) - 1) * 100) + '%',
+                            refPrice: r2(prevAvg)
+                        });
+                    }
+                }
+            }
+            return alerts;
+        },
+
+        /** بيحفظ تنبيهات الفاتورة اللي لسه محتاجة رد، وبيتجاهل اللي اترد عليه قريب. */
+        async checkAndSave(purchase) {
+            const items = await Repo.listIngredients();
+            const byId = {};
+            items.forEach((i) => { byId[i.id] = i; });
+            const open = await Repo.listPriceAlerts({ unresolvedOnly: true });
+            const resolved = await Repo.listPriceAlerts({ unresolvedOnly: false });
+            const cfg = await PriceService.settings();
+            const windowMs = Number(cfg.repeatWindowDays) * 24 * 3600 * 1000;
+            const saved = [];
+            for (const line of (purchase.items || [])) {
+                const ing = byId[line.ingredientId];
+                const found = await PriceService.analyzeLine({
+                    ingredientId: line.ingredientId,
+                    qty: Number(line.qty) || 0,
+                    unitPrice: Number(line.unitPrice != null ? line.unitPrice : line.unitCost) || 0,
+                    supplierId: purchase.supplierId || null,
+                    excludePurchaseId: purchase.id,
+                    name: ing ? ing.name : 'الصنف'
+                });
+                for (const a of found) {
+                    const dupOpen = open.some((x) => x.ingredientId === line.ingredientId && x.kind === a.kind && !x.resolved);
+                    const recentlyAnswered = resolved.some((x) => x.ingredientId === line.ingredientId && x.kind === a.kind && x.resolved && (Date.now() - new Date(x.resolvedAt || 0).getTime()) < windowMs);
+                    if (dupOpen || recentlyAnswered) continue;
+                    const alert = Object.assign({
+                        id: 'pa-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+                        ingredientId: line.ingredientId,
+                        ingredientName: ing ? ing.name : '',
+                        purchaseId: purchase.id,
+                        supplierId: purchase.supplierId || null,
+                        unitPrice: Number(line.unitPrice != null ? line.unitPrice : line.unitCost) || 0,
+                        qty: Number(line.qty) || 0,
+                        at: new Date().toISOString(),
+                        resolved: false,
+                        decision: null,
+                        note: ''
+                    }, a);
+                    await Repo.savePriceAlert(alert);
+                    saved.push(alert);
+                }
+            }
+            return saved;
+        },
+
+        async pending() {
+            guardLogin();
+            const rows = await Repo.listPriceAlerts({ unresolvedOnly: true });
+            const items = await Repo.listIngredients();
+            const byId = {};
+            items.forEach((i) => { byId[i.id] = i; });
+            return rows.map((r) => Object.assign({}, r, { unit: (byId[r.ingredientId] || {}).unit || '' }));
+        },
+
+        async resolve(alertId, decision, note) {
+            guardManager();
+            if (!alertId) fail('اختار التنبيه');
+            const d = ['accepted', 'rejected', 'noted'].indexOf(decision) !== -1 ? decision : 'noted';
+            return Repo.resolvePriceAlert(alertId, d, note);
         }
     };
 
@@ -863,6 +1041,7 @@
         inventory: InventoryService,
         purchases: PurchaseService,
         suppliers: SupplierService,
+        prices: PriceService,
         cost: CostService,
         order: OrderService,
         text: { normalize: normalizeText },

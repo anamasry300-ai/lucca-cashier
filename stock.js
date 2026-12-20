@@ -295,6 +295,10 @@
             S.inventory.list(), S.purchases.list(30), S.suppliers.list(), S.suppliers.balances()
         ]);
 
+        // ---------- تنبيهات الأسعار ----------
+        const alertsCard = await alertsSection(root);
+        if (alertsCard) root.appendChild(alertsCard);
+
         // ---------- الموردين والأرصدة ----------
         const supCard = el('div', 'list-card');
         const supHead = el('div');
@@ -313,7 +317,8 @@
                 const row = el('div', 'list-row');
                 const left = el('div');
                 left.appendChild(el('div', null, b.name));
-                const meta = (b.phone ? b.phone + ' · ' : '') + b.invoices + ' فاتورة';
+                const invLabel = b.invoices === 1 ? 'فاتورة واحدة' : (b.invoices === 2 ? 'فاتورتين' : b.invoices + ' فواتير');
+                const meta = (b.phone ? b.phone + ' · ' : '') + invLabel;
                 left.appendChild(el('div', 'muted', meta));
                 row.appendChild(left);
                 const right = el('div');
@@ -612,7 +617,7 @@
         save.onclick = async () => {
             save.disabled = true;
             try {
-                await S.purchases.create({
+                const res = await S.purchases.create({
                     invoiceNo: invoiceNo.value,
                     supplierId: supplier.value || null,
                     payType: payType.value,
@@ -622,7 +627,11 @@
                 });
                 document.body.removeChild(modal);
                 toast('تم تسجيل المشتريات وتحديث المخزون ✓', 'ok');
-                done && done();
+                if (res && res.alerts && res.alerts.length) {
+                    alertsModal(res.alerts, () => { done && done(); });
+                } else {
+                    done && done();
+                }
             } catch (e) {
                 toast(e.message || 'تعذر التسجيل', 'error');
                 save.disabled = false;
@@ -632,6 +641,99 @@
         card.appendChild(actions);
         modal.appendChild(card);
         document.body.appendChild(modal);
+    }
+
+    // ---------- تنبيهات الأسعار (باتمان) ----------
+    const ALERT_REASONS = ['غلاوة السوق', 'مورد تاني', 'جودة أعلى', 'كمية أقل', 'سعر غلط', 'تجربة صنف جديد'];
+
+    async function alertsSection(root) {
+        let list = [];
+        try { list = await S.prices.pending(); } catch (e) { return null; }
+        if (!list.length) return null;
+        const card = el('div', 'list-card');
+        const head = el('div');
+        head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;';
+        head.appendChild(el('h2', null, 'تنبيهات الأسعار (' + list.length + ')'));
+        card.appendChild(head);
+        card.appendChild(el('p', 'muted', 'باتمان لاحظ فروق في أسعار الشراء — اكتب السبب عشان ميسألش تاني على نفس الحالة.'));
+        list.slice(0, 12).forEach((a) => {
+            const row = el('div', 'list-row');
+            const left = el('div');
+            const msg = el('div', null, a.message);
+            msg.style.fontWeight = '700';
+            left.appendChild(msg);
+            left.appendChild(el('div', 'muted', a.ingredientName + (a.unit ? ' (' + a.unit + ')' : '') + ' · ' + F.day(a.at)));
+            row.appendChild(left);
+            const btn = el('button', 'btn small ghost', '✍️ السبب');
+            btn.type = 'button';
+            btn.style.whiteSpace = 'nowrap';
+            btn.onclick = () => alertReasonModal(a, () => renderStock(root));
+            row.appendChild(btn);
+            card.appendChild(row);
+        });
+        return card;
+    }
+
+    function alertReasonModal(alert, done) {
+        const modal = el('div', 'modal');
+        const card = el('div', 'modal-card');
+        card.appendChild(el('h2', null, 'باتمان بيسأل'));
+        const q = el('p', null, alert.message);
+        q.style.cssText = 'font-weight:700;font-size:1.02rem;line-height:1.5;';
+        card.appendChild(q);
+
+        const note = document.createElement('input');
+        note.type = 'text';
+        note.placeholder = 'اكتب السبب بكلامك';
+        const ln = el('label', null, 'السبب');
+        ln.appendChild(note);
+        card.appendChild(ln);
+
+        const chips = el('div');
+        chips.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;';
+        ALERT_REASONS.forEach((r) => {
+            const c = el('button', 'btn small ghost', r);
+            c.type = 'button';
+            c.onclick = () => { note.value = r; note.focus(); };
+            chips.appendChild(c);
+        });
+        card.appendChild(chips);
+
+        const actions = el('div', 'modal-actions');
+        const skip = el('button', 'btn ghost', 'بعدين');
+        skip.type = 'button';
+        skip.onclick = () => { document.body.removeChild(modal); done && done(); };
+        const save = el('button', 'btn', 'سجّل السبب');
+        save.type = 'button';
+        save.onclick = async () => {
+            save.disabled = true;
+            try {
+                await S.prices.resolve(alert.id, 'noted', note.value || 'بدون سبب');
+                document.body.removeChild(modal);
+                toast('اتسجل ✓ مش هيسأل تاني على الحالة دي', 'ok');
+                done && done();
+            } catch (e) {
+                toast(e.message || 'تعذر التسجيل', 'error');
+                save.disabled = false;
+            }
+        };
+        actions.appendChild(skip);
+        actions.appendChild(save);
+        card.appendChild(actions);
+        modal.appendChild(card);
+        document.body.appendChild(modal);
+        setTimeout(() => note.focus(), 50);
+    }
+
+    /** بعد تسجيل فاتورة فيها تنبيهات: بيسأل سؤال واحد ورا التاني. */
+    function alertsModal(alerts, done) {
+        let i = 0;
+        const next = () => {
+            if (i >= alerts.length) { done && done(); return; }
+            const a = alerts[i++];
+            alertReasonModal(a, next);
+        };
+        next();
     }
 
     // ================= الكوست =================
