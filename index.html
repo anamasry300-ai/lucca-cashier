@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.11.0">
+<link rel="stylesheet" href="app.css?v=2.12.0">
 </head>
 <body>
 
@@ -242,6 +242,23 @@
         <h1>الإعدادات</h1>
     </div>
     <div class="settings-body">
+        <div class="card" id="updateCard">
+            <h2>التحديث</h2>
+            <div class="status-grid" id="updateGrid">
+                <div><span>النسخة الحالية</span><strong id="upCurrent">—</strong></div>
+                <div><span>أحدث نسخة</span><strong id="upLatest">—</strong></div>
+                <div><span>حالة المزامنة</span><strong id="upSync">—</strong></div>
+                <div><span>آخر مزامنة</span><strong id="upLast">—</strong></div>
+                <div><span>تغييرات منتظرة</span><strong id="upPending">—</strong></div>
+            </div>
+            <div class="row-actions">
+                <button class="btn" id="btnCheckUpdate" type="button">🔍 تحقق من التحديث</button>
+                <button class="btn ghost" id="btnForceUpdate" type="button">⬆️ تحديث الآن</button>
+                <button class="btn ghost" id="btnCloudRestore" type="button">☁️ استعادة كل البيانات من السحابة</button>
+            </div>
+            <p class="muted" id="upHint">التحديث بينزّل آخر نسخة من البرنامج من غير ما يمسح بياناتك. الاستعادة من السحابة بترجّع الأوردرات والأصناف من الخادم لو الداتا المحلية ضاعت.</p>
+        </div>
+
         <div class="card" id="statusCard">
             <h2>حالة النظام</h2>
             <div class="status-grid" id="statusGrid">
@@ -519,17 +536,17 @@
 <div id="toast" class="toast" hidden></div>
 <div id="luccaPrintStage" class="lucca-print-stage" aria-hidden="true"></div>
 
-<script src="format.js?v=2.11.0"></script>
-<script src="menu.js?v=2.11.0"></script>
-<script src="db.js?v=2.11.0"></script>
-<script src="auth.js?v=2.11.0"></script>
-<script src="services.js?v=2.11.0"></script>
-<script src="printer.js?v=2.11.0"></script>
-<script src="stock.js?v=2.11.0"></script>
-<script src="batman.js?v=2.11.0"></script>
-<script src="sync.js?v=2.11.0"></script>
-<script src="vendor/qrcode.js?v=2.11.0"></script>
-<script src="receipt.js?v=2.11.0"></script>
-<script src="app.js?v=2.11.0"></script>
+<script src="format.js?v=2.12.0"></script>
+<script src="menu.js?v=2.12.0"></script>
+<script src="db.js?v=2.12.0"></script>
+<script src="auth.js?v=2.12.0"></script>
+<script src="services.js?v=2.12.0"></script>
+<script src="printer.js?v=2.12.0"></script>
+<script src="stock.js?v=2.12.0"></script>
+<script src="batman.js?v=2.12.0"></script>
+<script src="sync.js?v=2.12.0"></script>
+<script src="vendor/qrcode.js?v=2.12.0"></script>
+<script src="receipt.js?v=2.12.0"></script>
+<script src="app.js?v=2.12.0"></script>
 </body>
 </html>

@@ -9,6 +9,8 @@
     const S = window.LuccaServices;  // الخدمات — كل قواعد العمل والتحقق هنا
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
+    // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
+    const APP_VERSION = '2.12.0';
 
     const state = {
         tables: [],
@@ -1564,7 +1566,24 @@
         $('#btnCreateUser').onclick = createUserFromForm;
         $('#btnReport').onclick = async () => { await renderReport(); showScreen('screen-report'); };
         $('#btnReportBack').onclick = () => showScreen('screen-tables');
-        $('#btnSettings').onclick = async () => { showScreen('screen-settings'); await renderStatus(); await renderDevices(); };
+        $('#btnSettings').onclick = async () => { showScreen('screen-settings'); await renderStatus(); await renderUpdate(); await renderDevices(); };
+        $('#btnCheckUpdate').onclick = async () => {
+            const latest = await latestVersion();
+            if (!latest) { toast('مش قادر أتحقق من التحديث دلوقتي — اتأكد من النت', 'error'); return; }
+            $('#upLatest').textContent = latest;
+            if (latest === APP_VERSION) toast('إنت على آخر نسخة (' + APP_VERSION + ')', 'ok');
+            else toast('فيه نسخة أحدث (' + latest + ') — اضغط «تحديث الآن»', 'ok');
+        };
+        $('#btnForceUpdate').onclick = async () => { await forceUpdate(); };
+        $('#btnCloudRestore').onclick = async () => {
+            if (!confirm('هنسحب كل البيانات من السحابة ونضيفها للجهاز. البيانات الموجودة مش هتتمسح. نكمل؟')) return;
+            try {
+                const r = await window.LuccaSync.restoreAll();
+                toast('تم سحب ' + (r.received || 0) + ' تغيير — اتطبق ' + (r.applied || 0), 'ok');
+                await renderUpdate();
+                setTimeout(() => location.reload(), 1500);
+            } catch (e) { toast('الاستعادة فشلت: ' + (e.message || e), 'error'); }
+        };
         $('#btnSyncNow').onclick = async () => { const r = await window.LuccaSync.syncNow('manual'); toast(r.error ? ('المزامنة فشلت: ' + r.error) : ('تمت المزامنة — رفع ' + (r.pushed || 0) + ' واستقبل ' + (r.pulled || 0)), r.error ? 'error' : 'ok'); await renderDevices(); };
         $('#btnSettingsBack').onclick = () => showScreen('screen-tables');
         const dailyBtn = $('#btnBackupDaily');
@@ -1854,6 +1873,45 @@
     }
 
     // ================= صفحة الحالة =================
+    /** أحدث نسخة منشورة — بتتقرأ من sw.js نفسه (مش من الكاش). */
+    async function latestVersion() {
+        try {
+            const res = await fetch('sw.js?t=' + Date.now(), { cache: 'no-store' });
+            const text = await res.text();
+            const m = text.match(/VERSION\s*=\s*'lucca-cashier-v([\d.]+)'/);
+            return m ? m[1] : null;
+        } catch (e) { return null; }
+    }
+
+    /** تحديث قوي: يفصل الـService Worker ويمسح الكاش ويعيد التحميل — البيانات مش بتتأثر. */
+    async function forceUpdate() {
+        try {
+            if ('serviceWorker' in navigator) {
+                const regs = await navigator.serviceWorker.getRegistrations();
+                await Promise.all(regs.map((r) => r.unregister()));
+            }
+            if (window.caches && caches.keys) {
+                const keys = await caches.keys();
+                await Promise.all(keys.map((k) => caches.delete(k)));
+            }
+        } catch (e) { /* مش حرج */ }
+        location.reload();
+    }
+
+    async function renderUpdate() {
+        const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+        set('#upCurrent', APP_VERSION);
+        try {
+            const c = await window.LuccaSync.config();
+            set('#upSync', !c ? 'مش مربوط بالسحابة' : (navigator.onLine ? 'متزامن' : 'أوفلاين — هيزامن لما النت يرجع'));
+            set('#upLast', c && c.lastSyncAt ? window.LuccaFormat.dateTime(c.lastSyncAt) : '—');
+            const pending = c ? (await DB.pendingOutbox(1000)).length : 0;
+            set('#upPending', c ? window.LuccaFormat.digits(pending) : '—');
+        } catch (e) {
+            set('#upSync', 'تعذر القراءة');
+        }
+    }
+
     async function renderStatus() {
         const set = (id, v) => { const el2 = $(id); if (el2) el2.textContent = v; };
         try {

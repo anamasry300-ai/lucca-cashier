@@ -231,6 +231,40 @@
         }
     }
 
+    /**
+     * استعادة كل البيانات من السحابة على الجهاز الحالي.
+     * بتقرا من أول تغيير (since=0) وبتطبّق كل حاجة — مش بس الجديد.
+     * بتتحل بيها حالة "البيانات مش موجودة" لما الداتا المحلية تضيع
+     * (تنضيف المتصفح، جهاز جديد، تغيير اللينك) والسحابة فيها الأصل.
+     */
+    async function restoreAll() {
+        const c = await cfg();
+        if (!c) throw new Error('الجهاز مش مربوط بالسحابة');
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('مفيش نت');
+        let since = 0;
+        let applied = 0;
+        let received = 0;
+        for (let page = 0; page < 50; page += 1) {
+            const res = await call('/pull?since=' + since);
+            const rows = res.changes || [];
+            for (const ch of rows) {
+                let payload = null;
+                try { payload = JSON.parse(ch.payload); } catch (e) { continue; }
+                if (!payload || !payload.id) continue;
+                if (ch.entity === 'payments' && Repo.hasEquivalentPayment && await Repo.hasEquivalentPayment(payload)) continue;
+                const r = await Repo.applyRemote(ch.entity, payload);
+                if (r && r.applied) applied += 1;
+            }
+            received += rows.length;
+            if (rows.length) since = rows[rows.length - 1].seq;
+            if (rows.length < 1000) break;
+        }
+        // بعد استعادة كاملة، آخر seq بقى هو اللي السحابة وصلت له فعلاً
+        c.lastSeq = since;
+        await saveCfg(c);
+        return { applied: applied, received: received };
+    }
+
     function start() {
         if (timer) clearInterval(timer);
         syncNow('start');
@@ -248,7 +282,7 @@
     async function users() { return call('/users'); }
 
     global.LuccaSync = {
-        setup, join, login, setManagerCredentials, syncNow, start, stop, devices, revoke, users,
+        setup, join, login, setManagerCredentials, syncNow, restoreAll, start, stop, devices, revoke, users,
         config: cfg, updatePill,
         _sign: hmac,   // للاختبارات: نفس دالة التوقيع المستخدمة في كل طلب
         state: () => ({ busy: busy, lastError: lastError })
