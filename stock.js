@@ -291,32 +291,201 @@
     }
 
     async function renderPurchases(root) {
-        const [items, purchases] = await Promise.all([S.inventory.list(), S.purchases.list(30)]);
+        const [items, purchases, suppliers, balances] = await Promise.all([
+            S.inventory.list(), S.purchases.list(30), S.suppliers.list(), S.suppliers.balances()
+        ]);
 
+        // ---------- الموردين والأرصدة ----------
+        const supCard = el('div', 'list-card');
+        const supHead = el('div');
+        supHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;';
+        supHead.appendChild(el('h2', null, 'الموردين'));
+        const addSup = el('button', 'btn small ghost', '➕ مورد جديد');
+        addSup.type = 'button';
+        addSup.onclick = () => supplierModal(null, () => renderStock(root));
+        supHead.appendChild(addSup);
+        supCard.appendChild(supHead);
+
+        if (!balances.length) {
+            supCard.appendChild(el('p', 'muted', 'مفيش موردين لسه. ضيف مورد الأول عشان تقدر تسجل فاتورة آجلة.'));
+        } else {
+            balances.forEach((b) => {
+                const row = el('div', 'list-row');
+                const left = el('div');
+                left.appendChild(el('div', null, b.name));
+                const meta = (b.phone ? b.phone + ' · ' : '') + b.invoices + ' فاتورة';
+                left.appendChild(el('div', 'muted', meta));
+                row.appendChild(left);
+                const right = el('div');
+                right.style.cssText = 'text-align:left;display:flex;flex-direction:column;gap:2px;';
+                const dueEl = el('strong', null, 'متبقي ' + money(b.due));
+                dueEl.style.color = b.due > 0 ? 'var(--danger, #b00020)' : 'inherit';
+                dueEl.style.whiteSpace = 'nowrap';
+                right.appendChild(dueEl);
+                if (b.oldestDue) {
+                    const od = el('span', 'muted', 'أقدم استحقاق ' + F.day(b.oldestDue));
+                    od.style.whiteSpace = 'nowrap';
+                    right.appendChild(od);
+                }
+                row.appendChild(right);
+                row.onclick = () => supplierModal(b, () => renderStock(root));
+                supCard.appendChild(row);
+            });
+        }
+        root.appendChild(supCard);
+
+        // ---------- الفواتير ----------
         const card = el('div', 'list-card');
         const head = el('div');
         head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;';
         head.appendChild(el('h2', null, 'آخر المشتريات'));
         const addBtn = el('button', 'btn small', '🧾 تسجيل فاتورة مشتريات');
         addBtn.type = 'button';
-        addBtn.onclick = () => purchaseModal(items, () => renderStock(root));
+        addBtn.onclick = () => purchaseModal(items, suppliers, () => renderStock(root));
         head.appendChild(addBtn);
         card.appendChild(head);
 
+        const supName = {};
+        suppliers.forEach((x) => { supName[x.id] = x.name; });
         if (!purchases.length) card.appendChild(el('p', 'muted', 'مفيش مشتريات مسجلة.'));
         purchases.forEach((p) => {
+            const total = Math.round((Number(p.total) || 0) * 100) / 100;
+            const paid = Math.round((Number(p.paid) || 0) * 100) / 100;
+            const due = Math.round((total - paid) * 100) / 100;
             const row = el('div', 'list-row');
             const left = el('div');
-            left.appendChild(el('div', null, (p.invoiceNo ? ('فاتورة ' + p.invoiceNo) : 'فاتورة مشتريات') + ' — ' + F.day(p.at)));
-            left.appendChild(el('div', 'muted', (p.items || []).length + ' بند · ' + (p.by && p.by.name ? ('سجلها ' + p.by.name) : '')));
+            const title = (p.invoiceNo ? ('فاتورة ' + p.invoiceNo) : 'فاتورة مشتريات') + ' — ' + F.day(p.at);
+            left.appendChild(el('div', null, title));
+            const bits = [];
+            if (p.supplierId && supName[p.supplierId]) bits.push(supName[p.supplierId]);
+            bits.push((p.items || []).length + ' بند');
+            bits.push(p.payType === 'credit' ? 'آجل' : 'نقدي');
+            if (p.dueDate && p.payType === 'credit') bits.push('استحقاق ' + F.day(p.dueDate));
+            left.appendChild(el('div', 'muted', bits.join(' · ')));
             row.appendChild(left);
-            row.appendChild(el('strong', null, money(p.total)));
+            const right = el('div');
+            right.style.cssText = 'text-align:left;display:flex;flex-direction:column;gap:2px;';
+            const totalEl = el('strong', null, money(total));
+            totalEl.style.whiteSpace = 'nowrap';
+            right.appendChild(totalEl);
+            if (due > 0.009) {
+                const d = el('span', null, 'متبقي ' + money(due));
+                d.style.color = 'var(--danger, #b00020)';
+                d.style.whiteSpace = 'nowrap';
+                right.appendChild(d);
+                const pay = el('button', 'btn small ghost', '💵 دفعة');
+                pay.type = 'button';
+                pay.onclick = () => paymentModal(p, () => renderStock(root));
+                right.appendChild(pay);
+            } else if (p.payType === 'credit') {
+                right.appendChild(el('span', 'muted', 'مسددة ✓'));
+            }
+            row.appendChild(right);
             card.appendChild(row);
         });
         root.appendChild(card);
     }
 
-    function purchaseModal(ingredients, done) {
+    function supplierModal(existing, done) {
+        const modal = el('div', 'modal');
+        const card = el('div', 'modal-card');
+        card.appendChild(el('h2', null, existing ? 'تعديل مورد' : 'مورد جديد'));
+
+        const name = document.createElement('input');
+        name.type = 'text';
+        name.placeholder = 'اسم المورد';
+        name.value = existing ? existing.name : '';
+        const ln = el('label', null, 'الاسم'); ln.appendChild(name); card.appendChild(ln);
+
+        const phone = document.createElement('input');
+        phone.type = 'tel';
+        phone.inputMode = 'tel';
+        phone.placeholder = 'رقم التليفون (اختياري)';
+        phone.value = existing ? (existing.phone || '') : '';
+        const lp = el('label', null, 'التليفون'); lp.appendChild(phone); card.appendChild(lp);
+
+        const notes = document.createElement('input');
+        notes.type = 'text';
+        notes.placeholder = 'ملاحظات (اختياري)';
+        notes.value = existing ? (existing.notes || '') : '';
+        const lno = el('label', null, 'ملاحظات'); lno.appendChild(notes); card.appendChild(lno);
+
+        if (existing && existing.due > 0) {
+            const info = el('p', 'muted', 'عليه ' + money(existing.due) + ' متبقي من ' + existing.invoices + ' فاتورة.');
+            card.appendChild(info);
+        }
+
+        const actions = el('div', 'modal-actions');
+        const cancel = el('button', 'btn ghost', 'رجوع');
+        cancel.type = 'button';
+        cancel.onclick = () => document.body.removeChild(modal);
+        const save = el('button', 'btn', 'حفظ');
+        save.type = 'button';
+        save.onclick = async () => {
+            save.disabled = true;
+            try {
+                await S.suppliers.save({ id: existing ? existing.id : null, name: name.value, phone: phone.value, notes: notes.value });
+                document.body.removeChild(modal);
+                toast('تم حفظ المورد ✓', 'ok');
+                done && done();
+            } catch (e) {
+                toast(e.message || 'تعذر الحفظ', 'error');
+                save.disabled = false;
+            }
+        };
+        actions.appendChild(cancel); actions.appendChild(save);
+        card.appendChild(actions);
+        modal.appendChild(card);
+        document.body.appendChild(modal);
+        setTimeout(() => name.focus(), 50);
+    }
+
+    function paymentModal(purchase, done) {
+        const total = Math.round((Number(purchase.total) || 0) * 100) / 100;
+        const paid = Math.round((Number(purchase.paid) || 0) * 100) / 100;
+        const due = Math.round((total - paid) * 100) / 100;
+        const modal = el('div', 'modal');
+        const card = el('div', 'modal-card');
+        card.appendChild(el('h2', null, 'دفعة على فاتورة'));
+        card.appendChild(el('p', 'muted', 'المتبقي على الفاتورة: ' + money(due)));
+
+        const amount = document.createElement('input');
+        amount.type = 'number';
+        amount.min = '0';
+        amount.step = '0.01';
+        amount.value = String(due);
+        const la = el('label', null, 'المبلغ'); la.appendChild(amount); card.appendChild(la);
+
+        const note = document.createElement('input');
+        note.type = 'text';
+        note.placeholder = 'ملاحظة (اختياري)';
+        const ln = el('label', null, 'ملاحظة'); ln.appendChild(note); card.appendChild(ln);
+
+        const actions = el('div', 'modal-actions');
+        const cancel = el('button', 'btn ghost', 'رجوع');
+        cancel.type = 'button';
+        cancel.onclick = () => document.body.removeChild(modal);
+        const save = el('button', 'btn', 'تسجيل الدفعة');
+        save.type = 'button';
+        save.onclick = async () => {
+            save.disabled = true;
+            try {
+                await S.purchases.pay(purchase.id, amount.value, 'cash', note.value);
+                document.body.removeChild(modal);
+                toast('تم تسجيل الدفعة ✓', 'ok');
+                done && done();
+            } catch (e) {
+                toast(e.message || 'تعذر التسجيل', 'error');
+                save.disabled = false;
+            }
+        };
+        actions.appendChild(cancel); actions.appendChild(save);
+        card.appendChild(actions);
+        modal.appendChild(card);
+        document.body.appendChild(modal);
+    }
+
+    function purchaseModal(ingredients, suppliers, done) {
         if (!ingredients.length) { toast('ضيف مكوّنات الأول في تبويب المخزون', 'error'); return; }
         const modal = el('div', 'modal');
         const card = el('div', 'modal-card');
@@ -329,6 +498,50 @@
         l0.appendChild(invoiceNo);
         card.appendChild(l0);
 
+        // المورد
+        const supplier = document.createElement('select');
+        const optNone = document.createElement('option');
+        optNone.value = '';
+        optNone.textContent = 'بدون مورد';
+        supplier.appendChild(optNone);
+        (suppliers || []).forEach((sp) => {
+            const o = document.createElement('option');
+            o.value = sp.id;
+            o.textContent = sp.name;
+            supplier.appendChild(o);
+        });
+        const lsup = el('label', null, 'المورد'); lsup.appendChild(supplier); card.appendChild(lsup);
+
+        // نقدي / آجل
+        const payType = document.createElement('select');
+        [['cash', 'نقدي — اتدفعت بالكامل'], ['credit', 'آجل — على الحساب']].forEach(([v, t]) => {
+            const o = document.createElement('option');
+            o.value = v;
+            o.textContent = t;
+            payType.appendChild(o);
+        });
+        const lpt = el('label', null, 'نوع الدفع'); lpt.appendChild(payType); card.appendChild(lpt);
+
+        const creditBox = el('div');
+        creditBox.style.cssText = 'display:none;gap:10px;grid-template-columns:1fr 1fr;';
+        const dueDate = document.createElement('input');
+        dueDate.type = 'date';
+        const ldue = el('label', null, 'تاريخ الاستحقاق'); ldue.appendChild(dueDate);
+        const paidNow = document.createElement('input');
+        paidNow.type = 'number'; paidNow.min = '0'; paidNow.step = '0.01'; paidNow.placeholder = 'دفعة أولى (اختياري)';
+        const lpaid = el('label', null, 'دفعة أولى'); lpaid.appendChild(paidNow);
+        creditBox.appendChild(ldue); creditBox.appendChild(lpaid);
+        card.appendChild(creditBox);
+
+        payType.onchange = () => {
+            const credit = payType.value === 'credit';
+            creditBox.style.display = credit ? 'grid' : 'none';
+            if (credit && !supplier.value) {
+                const first = (suppliers || [])[0];
+                if (first) supplier.value = first.id;
+            }
+        };
+
         const linesBox = el('div');
         linesBox.style.cssText = 'display:grid;gap:10px;margin-top:12px;';
         card.appendChild(linesBox);
@@ -339,7 +552,7 @@
 
         function addLine() {
             const row = el('div');
-            row.style.cssText = 'display:grid;grid-template-columns:1.4fr .7fr .8fr auto;gap:8px;align-items:center;';
+            row.style.cssText = 'display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,.7fr) minmax(0,.8fr) auto;gap:8px;align-items:center;';
             const sel = document.createElement('select');
             ingredients.forEach((i) => {
                 const o = document.createElement('option');
@@ -363,6 +576,7 @@
             const del = el('button', 'btn small ghost', '✕');
             del.type = 'button';
             del.onclick = () => { linesBox.removeChild(row); recalc(); };
+            [sel, qty, unitCost].forEach((n) => { n.style.minWidth = '0'; n.style.width = '100%'; });
             row.appendChild(sel); row.appendChild(qty); row.appendChild(unitCost); row.appendChild(del);
             row._fields = { sel, qty, unitCost };
             linesBox.appendChild(row);
@@ -398,7 +612,14 @@
         save.onclick = async () => {
             save.disabled = true;
             try {
-                await S.purchases.create({ invoiceNo: invoiceNo.value, items: collect() });
+                await S.purchases.create({
+                    invoiceNo: invoiceNo.value,
+                    supplierId: supplier.value || null,
+                    payType: payType.value,
+                    dueDate: dueDate.value || null,
+                    paid: paidNow.value,
+                    items: collect()
+                });
                 document.body.removeChild(modal);
                 toast('تم تسجيل المشتريات وتحديث المخزون ✓', 'ok');
                 done && done();

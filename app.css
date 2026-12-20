@@ -252,7 +252,11 @@ main{padding:20px;max-width:1400px;margin:0 auto}
 .cash-row label{display:flex;flex-direction:column;gap:8px;font-weight:700}
 .cash-row input{min-height:60px;border-radius:14px;border:1px solid var(--line);padding:0 16px;font-size:1.25rem;font-family:inherit}
 .change{margin-top:10px;font-weight:800;color:var(--primary);font-size:1.05rem}
+.modal-card label{display:flex;flex-direction:column;gap:8px;font-weight:700;margin-top:12px;min-width:0}
+.modal-card label input,.modal-card label select{width:100%;min-width:0}
+.modal-card input,.modal-card select{max-width:100%}
 .modal-actions{display:flex;gap:10px;margin-top:20px;flex-wrap:wrap}
+.modal .btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
 .modal-actions .btn{flex:1;min-width:130px}
 
 /* ================= الفاتورة ================= */
