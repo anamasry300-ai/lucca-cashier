@@ -95,7 +95,7 @@ const AI_SYSTEM_PROMPT = `أنت مساعد كاشير في كافيه مصري.
 المخطط المسموح (ماتضيفش حقول غيره):
 {
   "intent": "purchase" | "sale" | "expense" | "query" | "unknown",
-  "query": "sales" | "payment_mix" | "top_products" | "avg_ticket" | "weak_margins" | "low_stock" | null,
+  "query": "sales" | "payment_mix" | "top_products" | "avg_ticket" | "weak_margins" | "low_stock" | "cost" | null,
   "period": "today" | "yesterday" | "week" | "month" | null,
   "purchase": { "supplier": string|null, "items": [{"name": string, "qty": number|null, "unit": "كجم"|"جم"|"لتر"|"مل"|"حبة"|"علبة"|"كيس"|null, "lineTotal": number|null}], "invoiceTotal": number|null } | null,
   "order": { "table": number|null, "action": "open"|"add"|"pay"|null, "method": "cash"|"card"|"transfer"|null, "items": [{"name": string, "qty": number}] } | null,
@@ -117,12 +117,13 @@ const AI_SYSTEM_PROMPT = `أنت مساعد كاشير في كافيه مصري.
 10) "intent" لازم يطابق الحقل اللي فيه بيانات: فيه order → sale، فيه purchase → purchase، فيه query → query.
 11) لو مش فاهم أو الطلب غامض: intent="unknown" و question يسأل.
 12) "كاش ولا فيزا" أو "طرق الدفع" = query "payment_mix" (مش سؤال للمستخدم).
+12ب) "أشوف التكلفة" أو "الربح" أو "أنا كسبت كام بعد المصاريف" = query "cost".
 13) مصاريف التشغيل زي الكهرباء والمايه والغاز والنت والإيجار والمرتبات والصيانة = intent "expense" وحط النوع في expense.category والمبلغ في expense.amount.
 14) لو الجملة تحتمل الاتنين (مصروف ولا مشتريات) ومش واضح: intent "unknown" و "question": "ده مصروف ولا مشتريات؟"
 15) ممنوع أي شرح أو نص خارج JSON.`;
 
 const AI_UNITS = ['كجم', 'جم', 'لتر', 'مل', 'حبة', 'علبة', 'كيس'];
-const AI_QUERIES = ['sales', 'payment_mix', 'top_products', 'avg_ticket', 'weak_margins', 'low_stock'];
+const AI_QUERIES = ['sales', 'payment_mix', 'top_products', 'avg_ticket', 'weak_margins', 'low_stock', 'cost'];
 const AI_PERIODS = ['today', 'yesterday', 'week', 'month'];
 
 function numOrNull(v) {

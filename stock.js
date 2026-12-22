@@ -39,6 +39,19 @@
         addBtn.type = 'button';
         addBtn.onclick = () => ingredientModal(null, () => renderStock(root));
         head.appendChild(addBtn);
+        if (!rows.length) {
+            const seedBtn = el('button', 'btn small ghost', '⬇️ خامات أساسية');
+            seedBtn.type = 'button';
+            seedBtn.title = 'تحميل ١٣ خامة أساسية بأسعار مبدئية تعدّلها';
+            seedBtn.onclick = async () => {
+                try {
+                    const r = await S.inventory.seedDefaults();
+                    toast('اتضاف ' + r.added + ' خامة بأسعار مبدئية — عدّل الأسعار على مزاجك', 'ok');
+                    await renderStock(root);
+                } catch (e) { toast(e.message, 'error'); }
+            };
+            head.appendChild(seedBtn);
+        }
         card.appendChild(head);
 
         if (!rows.length) {
@@ -1019,10 +1032,62 @@
     }
 
     // ================= الغلاف =================
+
+    /** المصروفات: إضافة سريعة + قائمة الشهر + الإجمالي. */
+    async function renderExpenses(root) {
+        const from = DB.dayKey(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+        const to = DB.dayKey();
+        const sum = await S.expenses.summary(from, to);
+        const card = el('div', 'list-card');
+        card.appendChild(el('h2', null, 'مصروفات الشهر (' + money(sum.total) + ')'));
+
+        const form = el('div');
+        form.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0;';
+        const cat = el('select');
+        S.expenses.categories.forEach((c) => { const o = el('option', null, c); o.value = c; cat.appendChild(o); });
+        const amount = el('input');
+        amount.type = 'number';
+        amount.min = '0';
+        amount.placeholder = 'المبلغ (ج.م)';
+        const note = el('input');
+        note.type = 'text';
+        note.placeholder = 'ملاحظة (اختياري)';
+        note.style.gridColumn = '1 / -1';
+        const addBtn = el('button', 'btn small', '➕ إضافة مصروف');
+        addBtn.type = 'button';
+        addBtn.onclick = async () => {
+            try {
+                await S.expenses.create({ category: cat.value, amount: amount.value, note: note.value });
+                toast('اتسجل المصروف ✓', 'ok');
+                await renderStock(root);
+            } catch (e) { toast(e.message, 'error'); }
+        };
+        form.appendChild(cat); form.appendChild(amount); form.appendChild(note); form.appendChild(addBtn);
+        card.appendChild(form);
+
+        if (!sum.rows.length) {
+            card.appendChild(el('p', 'muted', 'مفيش مصروفات متسجلة الشهر ده. سجّل الكهرباء والإيجار والمرتبات هنا، وباتمان كمان بيسجلها بالكلام.'));
+        }
+        sum.rows.slice(0, 30).forEach((r) => {
+            const row = el('div', 'list-row');
+            const left = el('div');
+            const t = el('div');
+            t.style.cssText = 'font-weight:700;';
+            t.textContent = r.category + ' — ' + money(r.amount);
+            left.appendChild(t);
+            left.appendChild(el('div', 'muted', r.day + (r.note ? ' · ' + r.note : '')));
+            row.appendChild(left);
+            card.appendChild(row);
+        });
+        const byCat = Object.keys(sum.byCategory).map((k) => k + ': ' + money(sum.byCategory[k])).join(' · ');
+        if (byCat) card.appendChild(el('p', 'muted', byCat));
+        root.appendChild(card);
+    }
+
     async function renderStock(root) {
         root.innerHTML = '';
         const tabs = el('div', 'cat-tabs');
-        [['inv', '📦 المخزون'], ['count', '📋 الجرد'], ['pur', '🧾 المشتريات'], ['cost', '🧮 الكوست']].forEach(([id, label]) => {
+        [['inv', '📦 المخزون'], ['count', '📋 الجرد'], ['pur', '🧾 المشتريات'], ['exp', '💸 المصروفات'], ['cost', '🧮 الكوست']].forEach(([id, label]) => {
             const b = el('button', 'cat-tab' + (currentTab === id ? ' active' : ''), label);
             b.type = 'button';
             b.onclick = () => { currentTab = id; renderStock(root); };
@@ -1034,6 +1099,7 @@
             if (currentTab === 'inv') await renderInventory(root);
             else if (currentTab === 'count') await renderCount(root);
             else if (currentTab === 'pur') await renderPurchases(root);
+            else if (currentTab === 'exp') await renderExpenses(root);
             else await renderCosts(root);
         } catch (e) {
             root.appendChild(el('p', 'muted', e.message || 'تعذر تحميل البيانات'));

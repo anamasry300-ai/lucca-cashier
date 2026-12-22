@@ -414,6 +414,30 @@
          * إنشاء أو تعديل صنف. التحقق هنا مش في الواجهة:
          * اسم مش فاضي، سعر رقم موجب، قسم موجود.
          */
+        /** تحميل الخامات الأساسية بأسعار مبدئية (مرة واحدة، وبيتخطى الموجود بالاسم). */
+        async seedDefaults() {
+            guardManager();
+            const existing = await Repo.listIngredients();
+            const have = new Set(existing.map((x) => String(x.name || '').trim()));
+            let added = 0;
+            for (const item of SEED_INGREDIENTS) {
+                if (have.has(item.name)) continue;
+                await Repo.saveIngredient({
+                    id: 'ing-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+                    name: item.name,
+                    unit: item.unit,
+                    cost: item.cost,
+                    stock: 0,
+                    minStock: item.minStock,
+                    estimated: true,
+                    seededAt: new Date().toISOString()
+                });
+                added += 1;
+            }
+            await Repo.auditLog('inventory.seed', { added: added }, actorInfo());
+            return { added: added, total: SEED_INGREDIENTS.length };
+        },
+
         async save(input) {
             guardManager();
             const name = String(input && input.name || '').trim();
@@ -550,6 +574,30 @@
             return rows.map((r) => Object.assign({}, r, {
                 low: Number(r.stock || 0) <= Number(r.minStock || 0)
             }));
+        },
+
+        /** تحميل الخامات الأساسية بأسعار مبدئية (مرة واحدة، وبيتخطى الموجود بالاسم). */
+        async seedDefaults() {
+            guardManager();
+            const existing = await Repo.listIngredients();
+            const have = new Set(existing.map((x) => String(x.name || '').trim()));
+            let added = 0;
+            for (const item of SEED_INGREDIENTS) {
+                if (have.has(item.name)) continue;
+                await Repo.saveIngredient({
+                    id: 'ing-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+                    name: item.name,
+                    unit: item.unit,
+                    cost: item.cost,
+                    stock: 0,
+                    minStock: item.minStock,
+                    estimated: true,
+                    seededAt: new Date().toISOString()
+                });
+                added += 1;
+            }
+            await Repo.auditLog('inventory.seed', { added: added }, actorInfo());
+            return { added: added, total: SEED_INGREDIENTS.length };
         },
 
         async save(input) {
@@ -972,6 +1020,69 @@
     };
 
     // ================= التقارير =================
+
+    // ================= المصروفات =================
+    const EXPENSE_CATEGORIES = ['كهرباء', 'ماية', 'غاز', 'نت', 'إيجار', 'مرتبات', 'صيانة', 'نقل', 'أخرى'];
+
+    const ExpenseService = {
+        categories: EXPENSE_CATEGORIES,
+        async list(fromDay, toDay) {
+            guardLogin();
+            return Repo.listExpenses(fromDay, toDay);
+        },
+        /** تسجيل مصروف. المبلغ لازم يكون أكبر من صفر. */
+        async create({ category, amount, note, day }) {
+            guardLogin();
+            const cat = EXPENSE_CATEGORIES.indexOf(String(category || '').trim()) !== -1 ? String(category).trim() : 'أخرى';
+            const value = Number(String(amount == null ? '' : amount).toString().replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)));
+            if (!Number.isFinite(value) || value <= 0) fail('اكتب مبلغ صحيح للمصروف');
+            const d = /^\d{4}-\d{2}-\d{2}$/.test(String(day || '')) ? String(day) : DB.dayKey();
+            const row = {
+                id: 'ex-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+                day: d,
+                category: cat,
+                amount: Math.round(value * 100) / 100,
+                note: String(note || '').slice(0, 120),
+                createdAt: new Date().toISOString()
+            };
+            await Repo.saveExpense(row);
+            await Repo.auditLog('expense.create', { category: row.category, amount: row.amount, day: row.day }, actorInfo());
+            return row;
+        },
+        async remove(id) {
+            guardManager();
+            await Repo.deleteExpense(id);
+            await Repo.auditLog('expense.delete', { id: id }, actorInfo());
+            return true;
+        },
+        async summary(fromDay, toDay) {
+            guardLogin();
+            const rows = await Repo.listExpenses(fromDay, toDay);
+            const byCategory = {};
+            rows.forEach((r) => { byCategory[r.category] = Math.round(((byCategory[r.category] || 0) + Number(r.amount || 0)) * 100) / 100; });
+            const total = Math.round(Object.values(byCategory).reduce((a, b) => a + b, 0) * 100) / 100;
+            return { rows: rows, byCategory: byCategory, total: total, count: rows.length };
+        }
+    };
+
+    // ================= خامات أساسية بأسعار مبدئية =================
+    // الأسعار دي نقطة بداية من السوق المصري (ديسمبر 2026) — أحمد بيعدّلها.
+    const SEED_INGREDIENTS = [
+        { name: 'بن تركي', unit: 'كجم', cost: 1680, minStock: 1 },
+        { name: 'بن إسبريسو', unit: 'كجم', cost: 1200, minStock: 1 },
+        { name: 'نسكافيه', unit: 'كجم', cost: 2450, minStock: 0.25 },
+        { name: 'لبن كامل الدسم', unit: 'لتر', cost: 53.5, minStock: 6 },
+        { name: 'كريمة خفق', unit: 'لتر', cost: 280, minStock: 2 },
+        { name: 'حليب مكثف', unit: 'علبة', cost: 120, minStock: 3 },
+        { name: 'سكر', unit: 'كجم', cost: 36.77, minStock: 5 },
+        { name: 'كاكاو', unit: 'كجم', cost: 176, minStock: 0.5 },
+        { name: 'شاي فتلة', unit: 'كجم', cost: 208, minStock: 0.5 },
+        { name: 'سيرب بندق', unit: 'لتر', cost: 200, minStock: 1 },
+        { name: 'دقيق', unit: 'كجم', cost: 28, minStock: 2 },
+        { name: 'زبدة', unit: 'كجم', cost: 160, minStock: 1 },
+        { name: 'بيض', unit: 'طبق', cost: 130, minStock: 2 }
+    ];
+
     const ReportService = {
         async today(day) {
             guardSupervisor();
@@ -982,6 +1093,29 @@
             }
             return r;
         },
+        /** التكلفة والربح: مبيعات − مشتريات − مصروفات. */
+        async costSummary(fromDay, toDay) {
+            guardSupervisor();
+            const sales = await Repo.rangeReport(fromDay, toDay);
+            const purchases = await Repo.listPurchasesRange(fromDay, toDay);
+            const purchaseTotal = Math.round(purchases.reduce((sum, p) => {
+                const v = Number(p.total != null ? p.total : (p.items || []).reduce((s2, l) => s2 + Number(l.lineTotal || 0), 0));
+                return sum + (Number.isFinite(v) ? v : 0);
+            }, 0) * 100) / 100;
+            const expenses = await ExpenseService.summary(fromDay, toDay);
+            const revenue = Number(sales.total || 0);
+            const profit = Math.round((revenue - purchaseTotal - expenses.total) * 100) / 100;
+            return {
+                revenue: revenue,
+                purchases: purchaseTotal,
+                purchasesCount: purchases.length,
+                expenses: expenses.total,
+                expensesByCategory: expenses.byCategory,
+                profit: profit,
+                marginPct: revenue > 0 ? Math.round((profit / revenue) * 1000) / 10 : 0
+            };
+        },
+
         /** تقرير مدى بالأيام: days = عدد الأيام للخلف (0 = النهاردة، 1 = من امبارح للنهاردة). */
         async range(fromDay, toDay) {
             guardSupervisor();
@@ -1104,6 +1238,7 @@
         users: UsersService,
         inventory: InventoryService,
         purchases: PurchaseService,
+        expenses: ExpenseService,
         suppliers: SupplierService,
         prices: PriceService,
         cost: CostService,

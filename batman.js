@@ -596,15 +596,30 @@
             return {
                 headline: 'مصروف ' + e.category + ' بمبلغ كام؟',
                 numbers: [],
-                detail: 'اكتب المبلغ وأنا أسجله للمراجعة.',
+                detail: 'اكتب المبلغ وأنا أجهزه للتأكيد.',
                 question: true
             };
         }
         return {
-            headline: 'فهمت: مصروف ' + e.category + ' بـ' + money(e.amount) + '.',
+            headline: 'راجع المصروف — مش هسجله غير لما تأكد.',
             numbers: [{ label: 'النوع', value: e.category }, { label: 'المبلغ', value: money(e.amount) }],
-            detail: 'البرنامج لسه مابيسجلش المصروفات — بيسجل المبيعات والمشتريات والتقارير. المصروف زي ده محتاج خانة خاصة بيه (كهرباء/إيجار/نت) عشان يخصم من الربح صح.',
+            detail: '',
             expense: e
+        };
+    }
+
+    async function answerCostAI(ai, text) {
+        const p = periodFromAI(ai.period);
+        const r = await S.report.costSummary(p.from, p.to);
+        const lines = Object.keys(r.expensesByCategory || {}).map((k) => ({ label: k, value: money(r.expensesByCategory[k]) }));
+        return {
+            headline: 'التكلفة ' + p.label + ': إيراد ' + money(r.revenue) + ' − مشتريات ' + money(r.purchases) + ' − مصروفات ' + money(r.expenses) + ' = ' + (r.profit >= 0 ? 'ربح ' : 'خسارة ') + money(Math.abs(r.profit)) + '.',
+            numbers: [
+                { label: 'المبيعات', value: money(r.revenue) },
+                { label: 'المشتريات', value: money(r.purchases) + (r.purchasesCount ? ' (' + num(r.purchasesCount) + ' فاتورة)' : '') },
+                { label: 'المصروفات', value: money(r.expenses) }
+            ].concat(lines.slice(0, 4)),
+            detail: r.revenue > 0 ? ('هامش الربح ' + num(r.marginPct) + '%.') : 'مفيش مبيعات مسجلة في الفترة دي.'
         };
     }
 

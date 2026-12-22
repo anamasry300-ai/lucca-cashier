@@ -13,7 +13,7 @@
     'use strict';
 
     const DB_NAME = 'lucca_cashier';
-    const DB_VERSION = 6;
+    const DB_VERSION = 7;
     let upgradeFrom = 0;   // لو الداتابيز اتحدّثت من إصدار قديم، بناخد نسخة أمان بعد الفتح
 
     const STORE_DEFS = [
@@ -36,7 +36,8 @@
         { name: 'price_alerts', keyPath: 'id', indexes: [['ingredientId', 'ingredientId'], ['at', 'at'], ['resolved', 'resolved']] },
         { name: 'snapshots', keyPath: 'id' },
         { name: 'audit', keyPath: 'id', indexes: [['at', 'at']] },
-        { name: 'voice_queue', keyPath: 'id', indexes: [['at', 'at']] }
+        { name: 'voice_queue', keyPath: 'id', indexes: [['at', 'at']] },
+        { name: 'expenses', keyPath: 'id', indexes: [['day', 'day'], ['category', 'category']] }
     ];
 
     let dbPromise = null;
@@ -1048,6 +1049,27 @@
      * تقرير مدى: يجمع المدفوعات والأوردرات والأصناف بين يومين (شامل الطرفين).
      * fromDay/toDay بصيغة YYYY-MM-DD. كل الأرقام اللي باتمان بيقولها بتيجي من هنا.
      */
+
+    // ---------- المصروفات (كهرباء/إيجار/مرتبات…) ----------
+    async function saveExpense(row) {
+        return run(['expenses'], 'readwrite', (s) => { s.expenses.put(row); return row; });
+    }
+    async function listExpenses(fromDay, toDay) {
+        const rows = await run(['expenses'], 'readonly', (s) => reqToPromise(s.expenses.getAll()));
+        return rows.filter((r) => (!fromDay || String(r.day) >= String(fromDay)) && (!toDay || String(r.day) <= String(toDay)))
+            .sort((a, b) => String(b.day).localeCompare(String(a.day)));
+    }
+    async function deleteExpense(id) {
+        return run(['expenses'], 'readwrite', (s) => { s.expenses.delete(id); return true; });
+    }
+    async function listPurchasesRange(fromDay, toDay) {
+        const rows = await run(['purchases'], 'readonly', (s) => reqToPromise(s.purchases.getAll()));
+        return rows.filter((r) => {
+            const d = String(r.invoiceDate || r.day || '').slice(0, 10);
+            return (!fromDay || d >= fromDay) && (!toDay || d <= toDay);
+        });
+    }
+
     async function rangeReport(fromDay, toDay) {
         const startMin = await businessStartMinutes();
         const window = { start: businessWindow(fromDay, startMin).start, end: businessWindow(toDay, startMin).end };
@@ -1779,6 +1801,10 @@
         markPrinted,
         dayReport,
         rangeReport,
+        saveExpense,
+        listExpenses,
+        deleteExpense,
+        listPurchasesRange,
         auditLog,
         setSystemSetting,
         upgradeFrom: () => upgradeFrom,

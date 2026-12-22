@@ -10,7 +10,7 @@
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
     // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
-    const APP_VERSION = '2.13.1';
+    const APP_VERSION = '2.14.0';
 
     const state = {
         tables: [],
@@ -2416,6 +2416,61 @@
 
 
     // ================= بطاقة مراجعة فاتورة المشتريات (باتمان) =================
+
+    // ================= بطاقة تأكيد مصروف (باتمان) =================
+    function renderExpenseCard(payload) {
+        const e = payload.expense;
+        const log = $('#batmanLog');
+        const wrap = document.createElement('div');
+        wrap.className = 'bm-msg bm-bot bm-purchase';
+        const head = document.createElement('div');
+        head.className = 'bm-head';
+        head.textContent = 'مصروف: ' + e.category + ' — ' + money(e.amount);
+        wrap.appendChild(head);
+        const note = document.createElement('div');
+        note.className = 'bm-detail';
+        note.textContent = 'مش هسجله غير لما تأكد.';
+        wrap.appendChild(note);
+
+        const actions = document.createElement('div');
+        actions.className = 'batman-chips';
+        const go = document.createElement('button');
+        go.type = 'button';
+        go.className = 'btn small';
+        go.textContent = '✅ سجّل المصروف';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'btn small ghost';
+        cancel.textContent = 'إلغاء';
+        cancel.onclick = () => {
+            actions.remove();
+            const done = document.createElement('div');
+            done.className = 'bm-detail';
+            done.textContent = 'تمام، اتلغى — مفيش حاجة اتسجلت.';
+            wrap.appendChild(done);
+        };
+        go.onclick = async () => {
+            go.disabled = true;
+            try {
+                await S.expenses.create({ category: e.category, amount: e.amount, note: 'من باتمان' });
+                actions.remove();
+                const done = document.createElement('div');
+                done.className = 'bm-sum bm-ok';
+                done.textContent = 'اتسجل: ' + e.category + ' بـ' + money(e.amount) + ' ✓';
+                wrap.appendChild(done);
+                bmPersist('bot', 'اتسجل مصروف ' + e.category + ' بـ' + money(e.amount));
+                toast('اتسجل المصروف ✓', 'ok');
+            } catch (err) {
+                toast(err.message || 'تعذر التسجيل', 'error');
+                go.disabled = false;
+            }
+        };
+        actions.appendChild(go); actions.appendChild(cancel);
+        wrap.appendChild(actions);
+        log.appendChild(wrap);
+        wrap.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+
     async function renderPurchaseCard(payload) {
         const draft = payload.purchase;
         const log = $('#batmanLog');
@@ -2561,6 +2616,8 @@
                 await renderPurchaseCard(res);
             } else if (res && res.order) {
                 renderOrderCard(res);
+            } else if (res && res.expense) {
+                renderExpenseCard(res);
             } else {
                 addBatmanMessage('bot', res);
             }
