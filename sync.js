@@ -175,8 +175,8 @@
     }
 
     /** باتمان: فهم جملة بالعامية عبر الـWorker (الموديل اللغوي). مفيش أي مفتاح هنا. */
-    async function ai(text) {
-        return call('/ai', { text: String(text || '').slice(0, 600) });
+    async function ai(text, examples) {
+        return call('/ai', { text: String(text || '').slice(0, 600), examples: Array.isArray(examples) ? examples.slice(0, 5) : [] });
     }
 
     async function migrateOnce() {

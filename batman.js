@@ -437,11 +437,11 @@
         return { from: today(), to: today(), label: PERIOD_LABELS.today };
     }
 
-    async function aiParse(text) {
+    async function aiParse(text, examples) {
         try {
             if (!global.LuccaSync || typeof global.LuccaSync.ai !== 'function') return null;
             if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
-            const res = await global.LuccaSync.ai(text);
+            const res = await global.LuccaSync.ai(text, examples);
             return res && res.result ? res.result : null;
         } catch (e) { return null; }
     }
@@ -559,6 +559,55 @@
         };
     }
 
+
+    // ================= المصروفات والتعلم من الإجابات =================
+    // باتمان بيسأل سؤال محدد لما الجملة تحتمل أكتر من معنى، وبيتعلّم من إجابة أحمد.
+    const LEARN_KEY = 'batmanLearn';
+    const LEARN_MAX = 20;
+    const CLARIFY_ANSWERS = { 'مصروف': 'expense', 'مشتريات': 'purchase', 'فاتورة مشتريات': 'purchase', 'بيع': 'sale', 'طلبات': 'sale' };
+
+    async function learnedExamples() {
+        try {
+            const list = await global.LuccaDB.getSetting(LEARN_KEY, []);
+            return Array.isArray(list) ? list.slice(-5) : [];
+        } catch (e) { return []; }
+    }
+
+    async function rememberLearning(text, intent) {
+        try {
+            if (!text || !intent) return;
+            const list = (await global.LuccaDB.getSetting(LEARN_KEY, [])) || [];
+            const clean = String(text).slice(0, 160);
+            const next = list.filter((x) => x && x.text !== clean).concat([{ text: clean, answer: intent, at: new Date().toISOString() }]);
+            await global.LuccaDB.setSetting(LEARN_KEY, next.slice(-LEARN_MAX));
+        } catch (e) { /* مش حرج */ }
+    }
+
+    function expenseText(ai) {
+        const e = (ai && ai.expense) || {};
+        const cat = e.category ? String(e.category) : 'مصروف';
+        const amount = e.amount == null ? null : Number(e.amount);
+        return { category: cat, amount: amount };
+    }
+
+    async function answerExpenseAI(ai) {
+        const e = expenseText(ai);
+        if (e.amount == null) {
+            return {
+                headline: 'مصروف ' + e.category + ' بمبلغ كام؟',
+                numbers: [],
+                detail: 'اكتب المبلغ وأنا أسجله للمراجعة.',
+                question: true
+            };
+        }
+        return {
+            headline: 'فهمت: مصروف ' + e.category + ' بـ' + money(e.amount) + '.',
+            numbers: [{ label: 'النوع', value: e.category }, { label: 'المبلغ', value: money(e.amount) }],
+            detail: 'البرنامج لسه مابيسجلش المصروفات — بيسجل المبيعات والمشتريات والتقارير. المصروف زي ده محتاج خانة خاصة بيه (كهرباء/إيجار/نت) عشان يخصم من الربح صح.',
+            expense: e
+        };
+    }
+
     // ---------- التوجيه ----------
     const SUGGESTIONS = ['مبيعات النهاردة', 'مبيعات الأسبوع', 'كاش ولا فيزا', 'أكثر ٥ أصناف', 'متوسط الفاتورة', 'الأصناف اللي هامشها ضعيف', 'المخزون اللي قرب يخلص'];
 
@@ -625,16 +674,37 @@
     }
 
     async function ask(question) {
-        const text = String(question || '').trim();
-        // ١) الموديل اللغوي الأول — بيفهم أي صياغة
-        const ai = text ? await aiParse(text) : null;
+        let text = String(question || '').trim();
+        // ٠) لو ده رد على سؤال توضيحي: نضيفه للأصل ونتعلّم منه
+        try {
+            const pending = await global.LuccaDB.getSetting('batmanClarify', null);
+            const key = normalizeArabic(text);
+            if (pending && pending.text && CLARIFY_ANSWERS[key]) {
+                const intent = CLARIFY_ANSWERS[key];
+                await rememberLearning(pending.text, intent);
+                text = pending.text + ' (' + text + ')';
+                await global.LuccaDB.setSetting('batmanClarify', null);
+            }
+        } catch (e) { /* مش حرج */ }
+
+        // ١) الموديل اللغوي الأول — بيفهم أي صياغة، ومعاه أمثلة من إجابات أحمد السابقة
+        const examples = await learnedExamples();
+        const ai = text ? await aiParse(text, examples) : null;
         if (ai) {
             try {
                 if (ai.intent === 'purchase') return await answerPurchaseAI(ai);
                 if (ai.intent === 'sale') return await answerOrderAI(ai);
+                if (ai.intent === 'expense') return await answerExpenseAI(ai);
                 if (ai.intent === 'query') return await answerQueryAI(ai, text);
                 if (ai.question) {
-                    return { headline: ai.question, numbers: [], detail: 'مش هعمل أي حاجة قبل ما تأكد.', question: true };
+                    try { await global.LuccaDB.setSetting('batmanClarify', { text: text, at: new Date().toISOString() }); } catch (e) {}
+                    return {
+                        headline: ai.question,
+                        numbers: [],
+                        detail: 'مش هعمل أي حاجة قبل ما تأكد — اختار أو اكتب بالتفصيل.',
+                        question: true,
+                        suggestions: (ai.question.indexOf('مصروف') !== -1 && ai.question.indexOf('مشتريات') !== -1) ? ['مصروف', 'مشتريات'] : undefined
+                    };
                 }
             } catch (e) { /* لو الموديل رجّع حاجة مش مفهومة نكمّل بالمطابقة */ }
         }
@@ -666,5 +736,5 @@
         };
     }
 
-    global.LuccaBatman = { ask: ask, suggestions: SUGGESTIONS, route: route, aiParse: aiParse, purchaseDraftFromAI: purchaseDraftFromAI, orderDraftFromAI: orderDraftFromAI, periodFromAI: periodFromAI, parsePurchaseText: parsePurchaseText, buildPurchaseDraft: buildPurchaseDraft, parseOrderText: parseOrderText, normalizeArabic: normalizeArabic };
+    global.LuccaBatman = { ask: ask, suggestions: SUGGESTIONS, route: route, aiParse: aiParse, rememberLearning: rememberLearning, learnedExamples: learnedExamples, purchaseDraftFromAI: purchaseDraftFromAI, orderDraftFromAI: orderDraftFromAI, periodFromAI: periodFromAI, parsePurchaseText: parsePurchaseText, buildPurchaseDraft: buildPurchaseDraft, parseOrderText: parseOrderText, normalizeArabic: normalizeArabic };
 })(window);

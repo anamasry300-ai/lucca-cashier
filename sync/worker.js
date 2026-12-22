@@ -94,11 +94,12 @@ const AI_SYSTEM_PROMPT = `أنت مساعد كاشير في كافيه مصري.
 
 المخطط المسموح (ماتضيفش حقول غيره):
 {
-  "intent": "purchase" | "sale" | "query" | "unknown",
+  "intent": "purchase" | "sale" | "expense" | "query" | "unknown",
   "query": "sales" | "payment_mix" | "top_products" | "avg_ticket" | "weak_margins" | "low_stock" | null,
   "period": "today" | "yesterday" | "week" | "month" | null,
   "purchase": { "supplier": string|null, "items": [{"name": string, "qty": number|null, "unit": "كجم"|"جم"|"لتر"|"مل"|"حبة"|"علبة"|"كيس"|null, "lineTotal": number|null}], "invoiceTotal": number|null } | null,
   "order": { "table": number|null, "action": "open"|"add"|"pay"|null, "method": "cash"|"card"|"transfer"|null, "items": [{"name": string, "qty": number}] } | null,
+  "expense": { "category": string|null, "amount": number|null } | null,
   "missing": [string],
   "question": string|null
 }
@@ -116,7 +117,9 @@ const AI_SYSTEM_PROMPT = `أنت مساعد كاشير في كافيه مصري.
 10) "intent" لازم يطابق الحقل اللي فيه بيانات: فيه order → sale، فيه purchase → purchase، فيه query → query.
 11) لو مش فاهم أو الطلب غامض: intent="unknown" و question يسأل.
 12) "كاش ولا فيزا" أو "طرق الدفع" = query "payment_mix" (مش سؤال للمستخدم).
-13) ممنوع أي شرح أو نص خارج JSON.`;
+13) مصاريف التشغيل زي الكهرباء والمايه والغاز والنت والإيجار والمرتبات والصيانة = intent "expense" وحط النوع في expense.category والمبلغ في expense.amount.
+14) لو الجملة تحتمل الاتنين (مصروف ولا مشتريات) ومش واضح: intent "unknown" و "question": "ده مصروف ولا مشتريات؟"
+15) ممنوع أي شرح أو نص خارج JSON.`;
 
 const AI_UNITS = ['كجم', 'جم', 'لتر', 'مل', 'حبة', 'علبة', 'كيس'];
 const AI_QUERIES = ['sales', 'payment_mix', 'top_products', 'avg_ticket', 'weak_margins', 'low_stock'];
@@ -136,13 +139,14 @@ function strOrNull(v, max) {
 /** تحويل مخرجات الموديل لمخطط ثابت — أي حقل برّه المخطط بيتشال. */
 function normalizeAI(obj) {
   if (!obj || typeof obj !== 'object') return null;
-  const intent = ['purchase', 'sale', 'query', 'unknown'].indexOf(obj.intent) !== -1 ? obj.intent : 'unknown';
+  const intent = ['purchase', 'sale', 'expense', 'query', 'unknown'].indexOf(obj.intent) !== -1 ? obj.intent : 'unknown';
   const out = {
     intent: intent,
     query: AI_QUERIES.indexOf(obj.query) !== -1 ? obj.query : null,
     period: AI_PERIODS.indexOf(obj.period) !== -1 ? obj.period : null,
     purchase: null,
     order: null,
+    expense: null,
     missing: Array.isArray(obj.missing) ? obj.missing.filter((m) => typeof m === 'string').slice(0, 6) : [],
     question: strOrNull(obj.question, 160)
   };
@@ -171,6 +175,12 @@ function normalizeAI(obj) {
       items: items
     };
   }
+  if (obj.expense && typeof obj.expense === 'object') {
+    out.expense = {
+      category: strOrNull(obj.expense.category, 40),
+      amount: numOrNull(obj.expense.amount)
+    };
+  }
   return out;
 }
 
@@ -183,9 +193,18 @@ function extractJson(raw) {
   try { return JSON.parse(m[0]); } catch (e) { return null; }
 }
 
-async function runAI(env, model, userText) {
+async function runAI(env, model, userText, examples) {
+  const msgs = [{ role: 'system', content: AI_SYSTEM_PROMPT }];
+  (examples || []).slice(0, 5).forEach((ex) => {
+    const t = strOrNull(ex && ex.text, 160);
+    const a = strOrNull(ex && ex.answer, 40);
+    if (!t || !a) return;
+    msgs.push({ role: 'user', content: t });
+    msgs.push({ role: 'assistant', content: JSON.stringify({ intent: a }) });
+  });
+  msgs.push({ role: 'user', content: userText });
   const res = await env.AI.run(model, {
-    messages: [{ role: 'system', content: AI_SYSTEM_PROMPT }, { role: 'user', content: userText }],
+    messages: msgs,
     temperature: 0.1,
     max_tokens: 700,
     reasoning_effort: 'low'
@@ -403,15 +422,16 @@ export default {
         if (!quota.ok) return j({ error: 'quota', limit: AI_DAILY_LIMIT }, 429, origin);
         const t0 = Date.now();
         let model = AI_MODEL;
+        const examples = Array.isArray(body.examples) ? body.examples.slice(0, 5) : [];
         let out;
         try {
-          out = await runAI(env, AI_MODEL, q);
+          out = await runAI(env, AI_MODEL, q, examples);
         } catch (e) {
           return j({ error: 'ai_failed', detail: String(e && e.message || e).slice(0, 120) }, 502, origin);
         }
         if (!out.obj || out.obj.intent === 'unknown') {
           try {
-            const strong = await runAI(env, AI_MODEL_STRONG, q);
+            const strong = await runAI(env, AI_MODEL_STRONG, q, examples);
             if (strong.obj && (!out.obj || strong.obj.intent !== 'unknown')) { out = strong; model = AI_MODEL_STRONG; }
           } catch (e) { /* الأساسي كفاية */ }
         }
