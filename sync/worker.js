@@ -5,6 +5,10 @@
 const CORS_OK = ['https://lucca-cashier.pages.dev', 'https://anamasry300-ai.github.io'];
 const MAX_BODY = 3 * 1024 * 1024;     // 3MB للدفعة الواحدة
 const CLOCK_SKEW_MS = 5 * 60 * 1000;  // نافذة ٥ دقائق للتوقيع
+const AI_MODEL = '@cf/openai/gpt-oss-20b';        // سريع ورخيص — الأساسي
+const AI_MODEL_STRONG = '@cf/openai/gpt-oss-120b'; // للمراجعة لما الأساسي مايفهمش
+const AI_DAILY_LIMIT = 300;                        // سقف لكل جهاز في اليوم
+const AI_MAX_TEXT = 600;                           // أقصى طول للجملة
 
 function cors(origin) {
   const ok = CORS_OK.indexOf(origin) !== -1;
@@ -81,6 +85,123 @@ async function deviceAuth(request, env, bodyText) {
   await env.DB.prepare('INSERT INTO meta (k, v) VALUES (?, ?)').bind(nk, ts).run();
   await env.DB.prepare('UPDATE devices SET last_seen = ? WHERE id = ?').bind(nowIso(), devId).run();
   return { device: dev };
+}
+
+
+// ===================== باتمان: فهم الكلام بموديل لغوي =====================
+// الموديل بيقترح JSON بس. مفيش أي كتابة على قاعدة البيانات من هنا.
+const AI_SYSTEM_PROMPT = `أنت مساعد كاشير في كافيه مصري. بتفهم كلام المدير بالعامية المصرية وبترجّعه JSON بس، من غير أي كلام قبله أو بعده.
+
+المخطط المسموح (ماتضيفش حقول غيره):
+{
+  "intent": "purchase" | "sale" | "query" | "unknown",
+  "query": "sales" | "payment_mix" | "top_products" | "avg_ticket" | "weak_margins" | "low_stock" | null,
+  "period": "today" | "yesterday" | "week" | "month" | null,
+  "purchase": { "supplier": string|null, "items": [{"name": string, "qty": number|null, "unit": "كجم"|"جم"|"لتر"|"مل"|"حبة"|"علبة"|"كيس"|null, "lineTotal": number|null}], "invoiceTotal": number|null } | null,
+  "order": { "table": number|null, "action": "open"|"add"|"pay"|null, "method": "cash"|"card"|"transfer"|null, "items": [{"name": string, "qty": number}] } | null,
+  "missing": [string],
+  "question": string|null
+}
+
+قواعد صارمة:
+1) كل الأرقام لاتينية 0-9. حوّل أي رقم عربي (٢، ٥) لرقم لاتيني.
+2) "بـ ٨٠٠" أو "بـ ٤٥ جنيه" بعد اسم الصنف = إجمالي البند (lineTotal) مش سعر الوحدة.
+3) سعر الوحدة بنحسبه إحنا من (lineTotal ÷ qty) — عمرك ما تحط "unitPrice" في missing ومتسألش عنه.
+4) المورد مش شرط: لو مش مذكور سيبه null ومتحطوش في missing.
+5) اسأل بس لو فيه نقص حقيقي يمنع التسجيل: اسم الصنف مش مفهوم، أو الكمية ناقصة، أو مفيش أي سعر خالص. سؤال واحد قصير بالعامية المصرية في "question" واسم الحقل في "missing". لو كل حاجة واضحة خلي "question": null و "missing": [].
+6) لو الجملة فيها أكتر من صنف وسعر واحد بس في آخرها → ده invoiceTotal.
+7) أرقام بالحروف: "اتنين"=2، "تلاتة"=3، "واحد"=1، "نص"=0.5.
+8) "حاسب/احسب/ادفع/الحساب" = action "pay". "ضيف/زود/أضف" = "add". غير كده "open".
+9) أي كلام فيه رقم طاولة أو طلب أصناف لعميل = intent "sale" وحط البيانات في order. كلمة "purchase" للحاجات اللي بتتشتري من مورد/سوق بس.
+10) "intent" لازم يطابق الحقل اللي فيه بيانات: فيه order → sale، فيه purchase → purchase، فيه query → query.
+11) لو مش فاهم أو الطلب غامض: intent="unknown" و question يسأل.
+12) "كاش ولا فيزا" أو "طرق الدفع" = query "payment_mix" (مش سؤال للمستخدم).
+13) ممنوع أي شرح أو نص خارج JSON.`;
+
+const AI_UNITS = ['كجم', 'جم', 'لتر', 'مل', 'حبة', 'علبة', 'كيس'];
+const AI_QUERIES = ['sales', 'payment_mix', 'top_products', 'avg_ticket', 'weak_margins', 'low_stock'];
+const AI_PERIODS = ['today', 'yesterday', 'week', 'month'];
+
+function numOrNull(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function strOrNull(v, max) {
+  if (v === null || v === undefined) return null;
+  const t = String(v).trim();
+  return t ? t.slice(0, max || 80) : null;
+}
+
+/** تحويل مخرجات الموديل لمخطط ثابت — أي حقل برّه المخطط بيتشال. */
+function normalizeAI(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+  const intent = ['purchase', 'sale', 'query', 'unknown'].indexOf(obj.intent) !== -1 ? obj.intent : 'unknown';
+  const out = {
+    intent: intent,
+    query: AI_QUERIES.indexOf(obj.query) !== -1 ? obj.query : null,
+    period: AI_PERIODS.indexOf(obj.period) !== -1 ? obj.period : null,
+    purchase: null,
+    order: null,
+    missing: Array.isArray(obj.missing) ? obj.missing.filter((m) => typeof m === 'string').slice(0, 6) : [],
+    question: strOrNull(obj.question, 160)
+  };
+  if (obj.purchase && typeof obj.purchase === 'object') {
+    const items = Array.isArray(obj.purchase.items) ? obj.purchase.items.slice(0, 20).map((it) => ({
+      name: strOrNull(it && it.name, 60) || '',
+      qty: numOrNull(it && it.qty),
+      unit: it && AI_UNITS.indexOf(it.unit) !== -1 ? it.unit : null,
+      lineTotal: numOrNull(it && it.lineTotal)
+    })).filter((it) => it.name) : [];
+    out.purchase = {
+      supplier: strOrNull(obj.purchase.supplier, 60),
+      items: items,
+      invoiceTotal: numOrNull(obj.purchase.invoiceTotal)
+    };
+  }
+  if (obj.order && typeof obj.order === 'object') {
+    const items = Array.isArray(obj.order.items) ? obj.order.items.slice(0, 30).map((it) => ({
+      name: strOrNull(it && it.name, 60) || '',
+      qty: numOrNull(it && it.qty) || 1
+    })).filter((it) => it.name) : [];
+    out.order = {
+      table: numOrNull(obj.order.table),
+      action: ['open', 'add', 'pay'].indexOf(obj.order.action) !== -1 ? obj.order.action : null,
+      method: ['cash', 'card', 'transfer'].indexOf(obj.order.method) !== -1 ? obj.order.method : null,
+      items: items
+    };
+  }
+  return out;
+}
+
+function extractJson(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  const t = String(raw);
+  const m = t.match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try { return JSON.parse(m[0]); } catch (e) { return null; }
+}
+
+async function runAI(env, model, userText) {
+  const res = await env.AI.run(model, {
+    messages: [{ role: 'system', content: AI_SYSTEM_PROMPT }, { role: 'user', content: userText }],
+    temperature: 0.1,
+    max_tokens: 700,
+    reasoning_effort: 'low'
+  });
+  const raw = (res && res.response) || (res && res.choices && res.choices[0] && res.choices[0].message && res.choices[0].message.content) || null;
+  return { obj: normalizeAI(extractJson(raw)), raw: typeof raw === 'string' ? raw : JSON.stringify(raw) };
+}
+
+/** سقف يومي لكل جهاز — في D1 عشان يعدّي على كل نسخ الـWorker. */
+async function aiQuota(env, deviceId) {
+  const day = new Date().toISOString().slice(0, 10);
+  const row = await env.DB.prepare('SELECT count FROM ai_usage WHERE device_id = ? AND day = ?').bind(deviceId, day).first();
+  const used = row ? Number(row.count) : 0;
+  if (used >= AI_DAILY_LIMIT) return { ok: false, used: used, day: day };
+  await env.DB.prepare('INSERT INTO ai_usage (device_id, day, count) VALUES (?,?,1) ON CONFLICT(device_id, day) DO UPDATE SET count = count + 1').bind(deviceId, day).run();
+  return { ok: true, used: used + 1, day: day };
 }
 
 export default {
@@ -269,6 +390,32 @@ export default {
         const rows = await env.DB.prepare('SELECT seq, entity, entity_id, payload, updated_at, op FROM changes WHERE restaurant_id = ? AND seq > ? ORDER BY seq ASC LIMIT 1000').bind(auth.device.restaurant_id, since).all();
         const max = await env.DB.prepare('SELECT MAX(seq) AS s FROM changes WHERE restaurant_id = ?').bind(auth.device.restaurant_id).first();
         return j({ ok: true, changes: rows.results || [], seq: max ? max.s : 0 }, 200, origin);
+      }
+
+      // ---------- باتمان: فهم الأمر بالعامية (الموديل بيقترح، والعميل بيسأل قبل أي حفظ) ----------
+      if (url.pathname === '/ai' && request.method === 'POST') {
+        const auth = await deviceAuth(request, env, text);
+        if (auth.error) return j({ error: auth.error }, 401, origin);
+        if (!env.AI) return j({ error: 'ai_unavailable' }, 503, origin);
+        const q = String(body.text || '').slice(0, AI_MAX_TEXT).trim();
+        if (!q) return j({ error: 'empty' }, 400, origin);
+        const quota = await aiQuota(env, auth.device.id);
+        if (!quota.ok) return j({ error: 'quota', limit: AI_DAILY_LIMIT }, 429, origin);
+        const t0 = Date.now();
+        let model = AI_MODEL;
+        let out;
+        try {
+          out = await runAI(env, AI_MODEL, q);
+        } catch (e) {
+          return j({ error: 'ai_failed', detail: String(e && e.message || e).slice(0, 120) }, 502, origin);
+        }
+        if (!out.obj || out.obj.intent === 'unknown') {
+          try {
+            const strong = await runAI(env, AI_MODEL_STRONG, q);
+            if (strong.obj && (!out.obj || strong.obj.intent !== 'unknown')) { out = strong; model = AI_MODEL_STRONG; }
+          } catch (e) { /* الأساسي كفاية */ }
+        }
+        return j({ ok: true, model: model, ms: Date.now() - t0, used: quota.used, limit: AI_DAILY_LIMIT, result: out.obj, raw: out.obj ? null : String(out.raw || '').slice(0, 200) }, 200, origin);
       }
 
       if (url.pathname === '/users' && request.method === 'GET') {

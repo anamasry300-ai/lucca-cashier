@@ -174,6 +174,11 @@
         return { pulled: applied, conflicts: conflicts };
     }
 
+    /** باتمان: فهم جملة بالعامية عبر الـWorker (الموديل اللغوي). مفيش أي مفتاح هنا. */
+    async function ai(text) {
+        return call('/ai', { text: String(text || '').slice(0, 600) });
+    }
+
     async function migrateOnce() {
         const c = await cfg();
         if (!c || c.migrated) return 0;
@@ -282,7 +287,7 @@
     async function users() { return call('/users'); }
 
     global.LuccaSync = {
-        setup, join, login, setManagerCredentials, syncNow, restoreAll, start, stop, devices, revoke, users,
+        setup, join, login, setManagerCredentials, syncNow, restoreAll, ai, start, stop, devices, revoke, users,
         config: cfg, updatePill,
         _sign: hmac,   // للاختبارات: نفس دالة التوقيع المستخدمة في كل طلب
         state: () => ({ busy: busy, lastError: lastError })

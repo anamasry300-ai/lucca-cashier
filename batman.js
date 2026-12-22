@@ -65,8 +65,8 @@
     }
 
     // ---------- الردود: كل رقم من دالة تقرير ----------
-    async function answerSales(text) {
-        const p = periodOf(text);
+    async function answerSales(text, forced) {
+        const p = forced || periodOf(text);
         const r = await S.report.range(p.from, p.to);
         if (!r.paymentCount) {
             return {
@@ -88,8 +88,8 @@
         };
     }
 
-    async function answerPaymentMix(text) {
-        const p = periodOf(text);
+    async function answerPaymentMix(text, forced) {
+        const p = forced || periodOf(text);
         const r = await S.report.paymentMix(p.from, p.to);
         if (!r.total) return { headline: 'مفيش مدفوعات ' + p.label + ' عشان نحسب النسبة.', numbers: [], detail: 'سجّل أول فاتورة وأنا أحسبها فوراً.' };
         return {
@@ -103,8 +103,8 @@
         };
     }
 
-    async function answerTopProducts(text) {
-        const p = periodOf(text);
+    async function answerTopProducts(text, forced) {
+        const p = forced || periodOf(text);
         const rows = await S.report.topProducts(p.from, p.to, 5);
         if (!rows.length) return { headline: 'مفيش أصناف مبيعة ' + p.label + '.', numbers: [], detail: 'المبيعات بتتحسب من الأوردرات المدفوعة.' };
         return {
@@ -114,8 +114,8 @@
         };
     }
 
-    async function answerAvgTicket(text) {
-        const p = periodOf(text);
+    async function answerAvgTicket(text, forced) {
+        const p = forced || periodOf(text);
         const r = await S.report.avgTicket(p.from, p.to);
         if (!r.invoices) return { headline: 'مفيش فواتير مدفوعة ' + p.label + ' عشان أحسب المتوسط.', numbers: [], detail: 'المتوسط بيتحسب على الفواتير المدفوعة بس.' };
         return {
@@ -425,6 +425,140 @@
         };
     }
 
+
+    // ================= فهم الكلام بموديل لغوي (Cloudflare Workers AI) =================
+    // الموديل بيرجّع JSON بس (نوع العملية + البنود + الناقص). مفيش أي حفظ من هنا.
+    // لو النت قطع أو الـAI مش متاح → بنرجع للمطابقة بالكلمات زي الأول (البرنامج لازم يشتغل أوفلاين).
+    const PERIOD_LABELS = { today: 'النهاردة', yesterday: 'امبارح', week: 'آخر ٧ أيام', month: 'آخر ٣٠ يوم' };
+    function periodFromAI(kind) {
+        if (kind === 'yesterday') return { from: yesterday(), to: yesterday(), label: PERIOD_LABELS.yesterday };
+        if (kind === 'week') return { from: weekAgo(), to: today(), label: PERIOD_LABELS.week };
+        if (kind === 'month') return { from: monthAgo(), to: today(), label: PERIOD_LABELS.month };
+        return { from: today(), to: today(), label: PERIOD_LABELS.today };
+    }
+
+    async function aiParse(text) {
+        try {
+            if (!global.LuccaSync || typeof global.LuccaSync.ai !== 'function') return null;
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+            const res = await global.LuccaSync.ai(text);
+            return res && res.result ? res.result : null;
+        } catch (e) { return null; }
+    }
+
+    /** مسودة فاتورة مشتريات من مخرجات الموديل (نفس شكل المسودة القديمة). */
+    async function purchaseDraftFromAI(ai) {
+        const p = (ai && ai.purchase) || { items: [] };
+        const ingredients = await S.inventory.list();
+        const items = (p.items || []).map((it) => {
+            const match = matchIngredient(it.name, ingredients);
+            const qty = it.qty == null ? null : Number(it.qty);
+            const lineTotal = it.lineTotal == null ? null : Number(it.lineTotal);
+            const unitPrice = (lineTotal != null && qty) ? Math.round((lineTotal / qty) * 100) / 100 : null;
+            return {
+                nameText: it.name,
+                qty: qty,
+                unit: it.unit || (match ? match.unit : 'كجم'),
+                lineTotal: lineTotal,
+                unitPrice: unitPrice,
+                ingredientId: match ? match.id : null,
+                matchedName: match ? match.name : null,
+                missing: [!qty ? 'qty' : null, lineTotal == null ? 'price' : null].filter(Boolean)
+            };
+        });
+        return {
+            items: items,
+            supplier: p.supplier || null,
+            invoiceTotal: p.invoiceTotal || null,
+            missingQty: items.filter((i) => !i.qty).length,
+            missingPrice: items.filter((i) => i.lineTotal == null).length,
+            newOnes: items.filter((i) => !i.ingredientId).map((i) => i.nameText)
+        };
+    }
+
+    /** مسودة أمر طاولة من مخرجات الموديل (نفس شكل المسودة القديمة). */
+    async function orderDraftFromAI(ai) {
+        const o = (ai && ai.order) || {};
+        const products = await S.menu.products();
+        const items = [];
+        const unresolved = [];
+        (o.items || []).forEach((it) => {
+            const matches = matchProducts(it.name, products);
+            if (matches.length === 1) items.push({ productId: matches[0].id, name: matches[0].name, qty: it.qty || 1, price: matches[0].price });
+            else if (matches.length > 1) unresolved.push({ nameText: it.name, candidates: matches.slice(0, 3).map((m) => m.name) });
+            else unresolved.push({ nameText: it.name, candidates: [] });
+        });
+        const tables = await S.tables.list();
+        const tableId = o.table == null ? null : Number(o.table);
+        const table = tableId != null ? tables.find((x) => Number(x.number) === tableId) : null;
+        return {
+            action: o.action || 'open',
+            tableId: tableId,
+            tableExists: !!table,
+            tableOrderId: table && table.order ? table.order.id : null,
+            method: o.method || null,
+            items: items,
+            unresolved: unresolved,
+            total: items.reduce((sum, i) => sum + i.price * i.qty, 0)
+        };
+    }
+
+    async function answerPurchaseAI(ai) {
+        if (ai.question) {
+            return { headline: ai.question, numbers: [], detail: 'مش هسجل أي حاجة قبل ما تأكد.', question: true };
+        }
+        const draft = await purchaseDraftFromAI(ai);
+        if (!draft.items.length) {
+            return { headline: 'مقدرتش أطلّع بنود من الجملة.', numbers: [], detail: 'جرب: "اشتريت ٢ كجم بن من مورد التلاجة بـ ٨٠٠".' };
+        }
+        return { headline: 'راجع الفاتورة قبل الحفظ — مش هسجل حاجة غير لما تأكد.', numbers: [], detail: '', purchase: draft };
+    }
+
+    async function answerOrderAI(ai) {
+        const draft = await orderDraftFromAI(ai);
+        if (draft.tableId == null) {
+            return { headline: ai.question || 'مش لاقي رقم الطاولة في الكلام.', numbers: [], detail: 'قول مثلاً: "طاولة ٥ عايز ٢ كرك".' };
+        }
+        if (!draft.tableExists) {
+            return { headline: 'مفيش طاولة رقم ' + num(draft.tableId) + '.', numbers: [], detail: 'راجع أرقام الطاولات في شاشة الطاولات.' };
+        }
+        if (draft.action === 'pay') {
+            return { headline: 'تحب أفتح شاشة الدفع للطاولة ' + num(draft.tableId) + '؟', numbers: [], detail: 'الدفع نفسه بيتأكد من شاشة الدفع.', order: draft };
+        }
+        if (ai.question) {
+            return { headline: ai.question, numbers: [], detail: 'مش هنفذ أي حاجة قبل ما تأكد.', question: true };
+        }
+        if (draft.unresolved.length) {
+            const u = draft.unresolved[0];
+            return {
+                headline: 'مش متأكد من "' + u.nameText + '".',
+                numbers: u.candidates.map((c) => ({ label: 'ممكن يكون', value: c })),
+                detail: u.candidates.length ? 'اكتب الاسم بالظبط أو اختار من الأقرب.' : 'الاسم ده مش في المنيو — اكتبه زي ما هو في المنيو.',
+                suggestions: u.candidates
+            };
+        }
+        if (!draft.items.length) {
+            return { headline: 'مفيش بنود في الطلب.', numbers: [], detail: 'قول مثلاً: "طاولة ٥ عايز ٢ كرك".' };
+        }
+        return { headline: 'راجع الطلب قبل التنفيذ — مش هعمل حاجة غير لما تأكد.', numbers: [], detail: '', order: draft };
+    }
+
+    async function answerQueryAI(ai, text) {
+        const p = periodFromAI(ai.period);
+        if (ai.query === 'sales') return answerSales(text, p);
+        if (ai.query === 'payment_mix') return answerPaymentMix(text, p);
+        if (ai.query === 'top_products') return answerTopProducts(text, p);
+        if (ai.query === 'avg_ticket') return answerAvgTicket(text, p);
+        if (ai.query === 'weak_margins') return answerWeakMargins();
+        if (ai.query === 'low_stock') return answerLowStock();
+        return {
+            headline: ai.question || 'مش فاهم السؤال.',
+            numbers: [],
+            detail: 'ممكن تسألني عن المبيعات، طرق الدفع، أكثر الأصناف، متوسط الفاتورة، الهوامش، أو المخزون.',
+            unknown: true
+        };
+    }
+
     // ---------- التوجيه ----------
     const SUGGESTIONS = ['مبيعات النهاردة', 'مبيعات الأسبوع', 'كاش ولا فيزا', 'أكثر ٥ أصناف', 'متوسط الفاتورة', 'الأصناف اللي هامشها ضعيف', 'المخزون اللي قرب يخلص'];
 
@@ -491,6 +625,20 @@
     }
 
     async function ask(question) {
+        const text = String(question || '').trim();
+        // ١) الموديل اللغوي الأول — بيفهم أي صياغة
+        const ai = text ? await aiParse(text) : null;
+        if (ai) {
+            try {
+                if (ai.intent === 'purchase') return await answerPurchaseAI(ai);
+                if (ai.intent === 'sale') return await answerOrderAI(ai);
+                if (ai.intent === 'query') return await answerQueryAI(ai, text);
+                if (ai.question) {
+                    return { headline: ai.question, numbers: [], detail: 'مش هعمل أي حاجة قبل ما تأكد.', question: true };
+                }
+            } catch (e) { /* لو الموديل رجّع حاجة مش مفهومة نكمّل بالمطابقة */ }
+        }
+        // ٢) المطابقة بالكلمات — احتياطي أوفلاين أو لو الـAI مش متاح
         const intent = route(question);
         try {
             if (intent === 'sales') return await answerSales(question);
@@ -518,5 +666,5 @@
         };
     }
 
-    global.LuccaBatman = { ask: ask, suggestions: SUGGESTIONS, route: route, parsePurchaseText: parsePurchaseText, buildPurchaseDraft: buildPurchaseDraft, parseOrderText: parseOrderText, normalizeArabic: normalizeArabic };
+    global.LuccaBatman = { ask: ask, suggestions: SUGGESTIONS, route: route, aiParse: aiParse, purchaseDraftFromAI: purchaseDraftFromAI, orderDraftFromAI: orderDraftFromAI, periodFromAI: periodFromAI, parsePurchaseText: parsePurchaseText, buildPurchaseDraft: buildPurchaseDraft, parseOrderText: parseOrderText, normalizeArabic: normalizeArabic };
 })(window);
