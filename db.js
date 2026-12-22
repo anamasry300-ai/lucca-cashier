@@ -1253,9 +1253,26 @@
     }
 
     /** Apply a remote order/payment and derive its payment state in the same transaction. */
-    async function applyRemote(entity, payload) {
+    /**
+     * تطبيق تغيير جاي من جهاز تاني.
+     * `op = 'delete'` معناها إن السجل اتحذف نهائي على الجهاز التاني — بنمسحه هنا كمان،
+     * وبنلغي أي رفع معلّق ليه عشان مايرجعش تاني مع أول مزامنة.
+     * (الصنف المحذوف بالتراجع مش delete — ده upsert عادي وفيه deletedAt، فبيختفي من القوائم بس.)
+     */
+    async function applyRemote(entity, payload, op) {
         const store = REMOTE_STORES[entity];
         if (!store || !payload || !payload.id || (entity === 'payments' && !payload.orderId)) return { applied: false, reason: 'unknown' };
+        if (op === 'delete') {
+            return run([store, 'outbox'], 'readwrite', async (s) => {
+                const cur = await reqToPromise(s[store].get(payload.id));
+                if (cur) s[store].delete(payload.id);
+                const pending = await reqToPromise(s.outbox.getAll());
+                pending.forEach((r) => {
+                    if (r.entity === entity && r.entityId === payload.id) s.outbox.delete(r.id);
+                });
+                return { applied: !!cur, deleted: !!cur };
+            });
+        }
         const related = entity === 'orders' || entity === 'payments';
         return run(related ? ['orders', 'payments'] : [store], 'readwrite', async (s) => {
             const cur = await reqToPromise(s[store].get(payload.id));
