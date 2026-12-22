@@ -150,7 +150,7 @@
                 pendingMerges.push({ tableId: payload.tableId, orderId: payload.id, openedAt: payload.openedAt });
             }
 
-            const r = await Repo.applyRemote(ch.entity, payload);
+            const r = await Repo.applyRemote(ch.entity, payload, ch.op);
             if (r && r.applied) applied += 1;
         }
 
@@ -252,7 +252,7 @@
                 try { payload = JSON.parse(ch.payload); } catch (e) { continue; }
                 if (!payload || !payload.id) continue;
                 if (ch.entity === 'payments' && Repo.hasEquivalentPayment && await Repo.hasEquivalentPayment(payload)) continue;
-                const r = await Repo.applyRemote(ch.entity, payload);
+                const r = await Repo.applyRemote(ch.entity, payload, ch.op);
                 if (r && r.applied) applied += 1;
             }
             received += rows.length;

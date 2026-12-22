@@ -10,7 +10,7 @@
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
     // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
-    const APP_VERSION = '2.12.0';
+    const APP_VERSION = '2.12.1';
 
     const state = {
         tables: [],
@@ -974,6 +974,10 @@
 
     // ================== داشبورد المنيو ==================
     let menuEditingId = null;
+    let menuEditingProduct = null;
+    let menuTab = 'all';        // all = الأصناف المتاحة، paused = الموقوف
+    let undoState = null;       // { id, name, timer }
+    const UNDO_MS = 10000;
 
     async function renderMenuAdmin() {
         const cats = await S.menu.categories();
@@ -982,14 +986,25 @@
         const catById = {};
         cats.forEach((c) => { catById[c.id] = c; });
 
+        const paused = products.filter((p) => p.active === false);
+        const selling = products.filter((p) => p.active !== false);
+        $('#menuTabAllCount').textContent = F.number(selling.length);
+        $('#menuTabPausedCount').textContent = F.number(paused.length);
+        ['all', 'paused'].forEach((tab) => {
+            const btn = $('#menuTab' + (tab === 'all' ? 'All' : 'Paused'));
+            const on = menuTab === tab;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+
         const list = $('#menuList');
         list.innerHTML = '';
-        const rows = products
+        const rows = (menuTab === 'paused' ? paused : selling)
             .filter((p) => !q || p.name.indexOf(q) !== -1)
             .sort((a, b) => (a.categoryId || '').localeCompare(b.categoryId || '') || (a.sort || 0) - (b.sort || 0));
 
         if (!rows.length) {
-            list.appendChild(el('p', 'muted', 'مفيش أصناف مطابقة.'));
+            list.appendChild(el('p', 'muted', menuTab === 'paused' ? 'مفيش أصناف موقوفة.' : 'مفيش أصناف مطابقة.'));
             return;
         }
         rows.forEach((p) => {
@@ -1005,22 +1020,139 @@
             edit.type = 'button';
             edit.title = 'تعديل';
             edit.onclick = () => openProductModal(p);
-            const toggle = el('button', 'btn ghost small', p.active === false ? '↩️' : '⏸️');
-            toggle.type = 'button';
-            toggle.title = p.active === false ? 'إرجاع للبيع' : 'إيقاف البيع';
-            toggle.onclick = async () => {
-                try {
-                    await S.menu.setActive(p.id, p.active === false);
-                    await reloadMenu();
-                    await renderMenuAdmin();
-                    toast(p.active === false ? 'تم إرجاع الصنف للبيع' : 'تم إيقاف الصنف', 'ok');
-                } catch (e) { toast(e.message, 'error'); }
-            };
             acts.appendChild(edit);
-            acts.appendChild(toggle);
+
+            if (menuTab === 'paused') {
+                const back = el('button', 'btn ghost small', '↩️ إرجاع للبيع');
+                back.type = 'button';
+                back.title = 'إرجاع الصنف للبيع';
+                back.onclick = async () => {
+                    try {
+                        await S.menu.setActive(p.id, true);
+                        await reloadMenu();
+                        await renderMenuAdmin();
+                        toast('تم إرجاع الصنف للبيع', 'ok');
+                    } catch (e) { toast(e.message, 'error'); }
+                };
+                const purge = el('button', 'btn danger ghost small', '🗑️ حذف نهائي');
+                purge.type = 'button';
+                purge.title = 'حذف الصنف نهائي';
+                purge.onclick = async () => {
+                    const ok = await askConfirm('حذف نهائي', 'حذف «' + p.name + '» نهائي؟ مفيش تراجع بعد كده. الأوردرات القديمة هتفضل زي ما هي.', 'احذف نهائي');
+                    if (!ok) return;
+                    try {
+                        await S.menu.purge(p.id);
+                        await reloadMenu();
+                        await renderMenuAdmin();
+                        toast('تم حذف «' + p.name + '» نهائي', 'ok');
+                    } catch (e) { toast(e.message, 'error'); }
+                };
+                acts.appendChild(back);
+                acts.appendChild(purge);
+            } else {
+                const toggle = el('button', 'btn ghost small', '⏸️');
+                toggle.type = 'button';
+                toggle.title = 'إيقاف البيع';
+                toggle.onclick = async () => {
+                    try {
+                        await S.menu.setActive(p.id, false);
+                        await reloadMenu();
+                        await renderMenuAdmin();
+                        toast('تم إيقاف الصنف', 'ok');
+                    } catch (e) { toast(e.message, 'error'); }
+                };
+                acts.appendChild(toggle);
+            }
+
             row.appendChild(acts);
             list.appendChild(row);
         });
+    }
+
+    /** تأكيد بسيط بنفس شكل باقي المودالات — بيرجّع Promise<boolean>. */
+    function askConfirm(title, text, okLabel) {
+        return new Promise((resolve) => {
+            const modal = $('#confirmModal');
+            $('#confirmTitle').textContent = title;
+            $('#confirmText').textContent = text;
+            const ok = $('#confirmOk');
+            const cancel = $('#confirmCancel');
+            ok.textContent = okLabel || 'تأكيد';
+            const done = (v) => {
+                modal.hidden = true;
+                ok.onclick = null;
+                cancel.onclick = null;
+                modal.onclick = null;
+                resolve(v);
+            };
+            ok.onclick = () => done(true);
+            cancel.onclick = () => done(false);
+            modal.onclick = (e) => { if (e.target === modal) done(false); };
+            modal.hidden = false;
+        });
+    }
+
+    /** شريط التراجع: بيظهر ١٠ ثواني بعد الحذف، والضغط على «تراجع» بيرجّع الصنف. */
+    function showUndoBar(name, id) {
+        hideUndoBar();
+        const bar = $('#undoBar');
+        $('#undoText').textContent = 'تم حذف «' + name + '»';
+        bar.hidden = false;
+        let left = Math.round(UNDO_MS / 1000);
+        $('#undoCount').textContent = F.number(left) + ' ث';
+        const tick = setInterval(() => {
+            left -= 1;
+            $('#undoCount').textContent = F.number(Math.max(left, 0)) + ' ث';
+        }, 1000);
+        const timer = setTimeout(() => { hideUndoBar(); }, UNDO_MS);
+        undoState = { id: id, name: name, timer: timer, tick: tick };
+    }
+
+    function hideUndoBar() {
+        if (undoState) {
+            clearTimeout(undoState.timer);
+            clearInterval(undoState.tick);
+        }
+        undoState = null;
+        const bar = $('#undoBar');
+        if (bar) bar.hidden = true;
+    }
+
+    async function undoDelete() {
+        const st = undoState;
+        if (!st) return;
+        hideUndoBar();
+        try {
+            await S.menu.restore(st.id);
+            await reloadMenu();
+            await renderMenuAdmin();
+            toast('تم إرجاع «' + st.name + '» ✓', 'ok');
+        } catch (e) {
+            toast(e.message || 'تعذر التراجع', 'error');
+        }
+    }
+
+    /** حذف الصنف من نافذة التعديل — تأكيد بالاسم، وبعده شريط تراجع ١٠ ثواني. */
+    async function deleteProductFromModal() {
+        const p = menuEditingProduct;
+        if (!p) return;
+        const ok = await askConfirm(
+            'حذف صنف',
+            'متأكد إنك عايز تحذف «' + p.name + '»؟ هيختفي من الكاشير على كل الأجهزة. فيه 10 ثواني تراجع بعد الحذف.',
+            'احذف'
+        );
+        if (!ok) return;
+        try {
+            const gone = await S.menu.remove(p.id);
+            $('#productModal').hidden = true;
+            menuEditingId = null;
+            menuEditingProduct = null;
+            await reloadMenu();
+            await renderMenuAdmin();
+            showUndoBar(gone.name, gone.id);
+        } catch (e) {
+            toast(e.message || 'تعذر الحذف', 'error');
+        }
     }
 
     async function reloadMenu() {
@@ -1032,10 +1164,12 @@
 
     function openProductModal(product) {
         menuEditingId = product ? product.id : null;
+        menuEditingProduct = product || null;
         $('#productModalTitle').textContent = product ? 'تعديل صنف' : 'صنف جديد';
         $('#prodName').value = product ? product.name : '';
         $('#prodPrice').value = product ? product.price : '';
         $('#prodActive').checked = product ? product.active !== false : true;
+        $('#prodDelete').hidden = !product;
         const sel = $('#prodCategory');
         sel.innerHTML = '';
         state.categories.forEach((c) => {
@@ -1698,7 +1832,12 @@
         $('#btnMenuBack').onclick = () => showScreen('screen-tables');
         $('#btnAddProduct').onclick = () => openProductModal(null);
         $('#menuSearch').oninput = () => renderMenuAdmin();
-        $('#prodCancel').onclick = () => { $('#productModal').hidden = true; };
+        $('#menuTabAll').onclick = () => { menuTab = 'all'; renderMenuAdmin(); };
+        $('#menuTabPaused').onclick = () => { menuTab = 'paused'; renderMenuAdmin(); };
+        $('#prodCancel').onclick = () => { $('#productModal').hidden = true; menuEditingProduct = null; };
+        $('#prodDelete').onclick = deleteProductFromModal;
+        $('#undoBtn').onclick = undoDelete;
+        $('#undoClose').onclick = hideUndoBar;
         $('#prodSave').onclick = saveProductFromModal;
         $('#btnExportCsv').onclick = exportCsv;
         $('#btnExportJson').onclick = exportJson;

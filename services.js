@@ -394,7 +394,21 @@
     // ================= المنيو =================
     const MenuService = {
         async categories() { return Repo.listCategories(); },
-        async products() { return Repo.listProducts(); },
+
+        /** الأصناف الظاهرة في البرنامج — المحذوف (اللي لسه في مدة التراجع) مش منها. */
+        async products() {
+            const rows = await Repo.listProducts();
+            return rows.filter((p) => !p.deletedAt);
+        },
+
+        /** كل الأصناف زي ما هي في القاعدة، بما فيها المحذوفة — للتراجع والحذف النهائي بس. */
+        async allProducts() { return Repo.listProducts(); },
+
+        /** الأصناف الموقوفة (مش متاحة للبيع) — تاب «الموقوف». */
+        async paused() {
+            const rows = await Repo.listProducts();
+            return rows.filter((p) => !p.deletedAt && p.active === false);
+        },
 
         /**
          * إنشاء أو تعديل صنف. التحقق هنا مش في الواجهة:
@@ -421,7 +435,8 @@
                 origins: existing ? (existing.origins || []) : [],
                 badge: existing ? (existing.badge || null) : null,
                 sort: existing ? existing.sort : 999,
-                active: input.active !== false
+                active: input.active !== false,
+                updatedAt: new Date().toISOString()
             };
             const saved = await Repo.saveProduct(product);
             await Repo.auditLog('product.save', { id: saved.id, name: saved.name, price: saved.price, was: existing ? existing.price : null }, actorInfo());
@@ -435,14 +450,63 @@
             const p = products.find((x) => x.id === id);
             if (!p) fail('الصنف غير موجود');
             p.active = Boolean(active);
+            p.updatedAt = new Date().toISOString();
             return Repo.saveProduct(p);
         },
 
+        /**
+         * حذف الصنف (نفس زرار 🗑️ في نافذة التعديل).
+         * الصنف بيختفي من الكاشير فوراً، وبنسيبه في القاعدة معلَّم `deletedAt`
+         * عشان التراجع في ١٠ ثواني يرجّعه بنفس المعرّف والترتيب والسعر.
+         * الحذف بيتزامن كتعديل عادي (upsert) فالأجهزة التانية بتخفيه كمان.
+         */
         async remove(id) {
             guardManager();
             const products = await Repo.listProducts();
-            if (!products.some((x) => x.id === id)) fail('الصنف غير موجود');
-            return Repo.deleteProduct(id);
+            const p = products.find((x) => x.id === id);
+            if (!p) fail('الصنف غير موجود');
+            const at = new Date().toISOString();
+            const gone = Object.assign({}, p, {
+                active: false,
+                activeBeforeDelete: p.active !== false,
+                deletedAt: at,
+                deletedBy: (actorInfo() && actorInfo().name) || '',
+                updatedAt: at
+            });
+            const saved = await Repo.saveProduct(gone);
+            await Repo.auditLog('product.delete', { id: saved.id, name: saved.name, price: saved.price }, actorInfo());
+            return saved;
+        },
+
+        /** تراجع عن الحذف: بيرجّع الصنف بنفس المعرّف والترتيب والسعر وحالة الإيقاف. */
+        async restore(id) {
+            guardManager();
+            const products = await Repo.listProducts();
+            const p = products.find((x) => x.id === id);
+            if (!p) fail('الصنف مش موجود — التراجع مش ممكن');
+            if (!p.deletedAt) return p;
+            const back = Object.assign({}, p, {
+                active: p.activeBeforeDelete !== false,
+                updatedAt: new Date().toISOString()
+            });
+            delete back.deletedAt;
+            delete back.deletedBy;
+            delete back.activeBeforeDelete;
+            const saved = await Repo.saveProduct(back);
+            await Repo.auditLog('product.restore', { id: saved.id, name: saved.name }, actorInfo());
+            return saved;
+        },
+
+        /** حذف نهائي من تاب «الموقوف» — مفيش تراجع بعد كده. */
+        async purge(id) {
+            guardManager();
+            const products = await Repo.listProducts();
+            const p = products.find((x) => x.id === id);
+            if (!p) fail('الصنف غير موجود');
+            if (p.active !== false && !p.deletedAt) fail('وقّف الصنف الأول قبل الحذف النهائي');
+            await Repo.deleteProduct(id);
+            await Repo.auditLog('product.purge', { id: id, name: p.name, price: p.price }, actorInfo());
+            return { id: id, name: p.name };
         }
     };
 
