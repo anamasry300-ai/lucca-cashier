@@ -1052,7 +1052,11 @@
 
     // ---------- المصروفات (كهرباء/إيجار/مرتبات…) ----------
     async function saveExpense(row) {
-        return run(['expenses'], 'readwrite', (s) => { s.expenses.put(row); return row; });
+        return run(['expenses', 'outbox'], 'readwrite', (s) => {
+            s.expenses.put(row);
+            s.outbox.put({ id: uid('ob'), entity: 'expenses', entityId: row.id, op: 'upsert', payload: row, at: row.createdAt || new Date().toISOString(), synced: 0 });
+            return row;
+        });
     }
     async function listExpenses(fromDay, toDay) {
         const rows = await run(['expenses'], 'readonly', (s) => reqToPromise(s.expenses.getAll()));
@@ -1060,13 +1064,34 @@
             .sort((a, b) => String(b.day).localeCompare(String(a.day)));
     }
     async function deleteExpense(id) {
-        return run(['expenses'], 'readwrite', (s) => { s.expenses.delete(id); return true; });
+        return run(['expenses', 'outbox'], 'readwrite', (s) => {
+            s.expenses.delete(id);
+            s.outbox.put({ id: uid('ob'), entity: 'expenses', entityId: id, op: 'delete', payload: { id: id }, at: new Date().toISOString(), synced: 0 });
+            return true;
+        });
     }
     async function listPurchasesRange(fromDay, toDay) {
         const rows = await run(['purchases'], 'readonly', (s) => reqToPromise(s.purchases.getAll()));
         return rows.filter((r) => {
             const d = String(r.invoiceDate || r.day || '').slice(0, 10);
             return (!fromDay || d >= fromDay) && (!toDay || d <= toDay);
+        });
+    }
+
+
+    /** تنضيف الأوردرات المفتوحة الفاضية (من غير بنود) الأقدم من ٢٤ ساعة. */
+    async function cleanupEmptyOrders(olderThanMs) {
+        const cutoff = new Date(Date.now() - (olderThanMs || 24 * 3600 * 1000)).toISOString();
+        return run(['orders', 'order_items', 'outbox'], 'readwrite', async (s) => {
+            const all = await reqToPromise(s.orders.getAll());
+            const items = await reqToPromise(s.order_items.getAll());
+            const has = new Set(items.map((i) => i.orderId));
+            const empty = all.filter((o) => o.status === 'open' && !has.has(o.id) && String(o.openedAt || o.createdAt || '') < cutoff);
+            empty.forEach((o) => {
+                s.orders.delete(o.id);
+                s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: o.id, op: 'delete', payload: { id: o.id }, at: new Date().toISOString(), synced: 0 });
+            });
+            return empty.length;
         });
     }
 
@@ -1227,7 +1252,7 @@
         });
     }
 
-    const REMOTE_STORES = { orders: 'orders', order_items: 'order_items', payments: 'payments', products: 'products', ingredients: 'ingredients', users: 'users', settings: 'settings' };
+    const REMOTE_STORES = { orders: 'orders', order_items: 'order_items', payments: 'payments', products: 'products', ingredients: 'ingredients', recipes: 'recipes', expenses: 'expenses', users: 'users', settings: 'settings' };
 
     function paymentBalance(order, rows) {
         const cents = (amount) => Math.round((Number(amount) || 0) * 100);
@@ -1281,9 +1306,26 @@
      * وبنلغي أي رفع معلّق ليه عشان مايرجعش تاني مع أول مزامنة.
      * (الصنف المحذوف بالتراجع مش delete — ده upsert عادي وفيه deletedAt، فبيختفي من القوائم بس.)
      */
+    async function applyRemoteIngredient(payload) {
+        return run(['ingredients'], 'readwrite', async (s) => {
+            const cur = await reqToPromise(s.ingredients.get(payload.id));
+            if (!cur) { s.ingredients.put(payload); return { applied: true, isNew: true }; }
+            const merged = Object.assign({}, cur, payload);
+            const inCostAt = String(payload.costUpdatedAt || payload.updatedAt || '');
+            const curCostAt = String(cur.costUpdatedAt || cur.updatedAt || '');
+            if (curCostAt && inCostAt < curCostAt) { merged.cost = cur.cost; merged.costUpdatedAt = cur.costUpdatedAt; }
+            const inStockAt = String(payload.stockUpdatedAt || payload.updatedAt || '');
+            const curStockAt = String(cur.stockUpdatedAt || cur.updatedAt || '');
+            if (curStockAt && inStockAt < curStockAt) { merged.stock = cur.stock; merged.stockUpdatedAt = cur.stockUpdatedAt; }
+            s.ingredients.put(merged);
+            return { applied: true };
+        });
+    }
+
     async function applyRemote(entity, payload, op) {
         const store = REMOTE_STORES[entity];
         if (!store || !payload || !payload.id || (entity === 'payments' && !payload.orderId)) return { applied: false, reason: 'unknown' };
+        if (entity === 'ingredients') return applyRemoteIngredient(payload);
         if (op === 'delete') {
             return run([store, 'outbox'], 'readwrite', async (s) => {
                 const cur = await reqToPromise(s[store].get(payload.id));
@@ -1382,7 +1424,12 @@
     }
 
     async function saveIngredient(item) {
-        return run(['ingredients', 'outbox'], 'readwrite', (s) => {
+        return run(['ingredients', 'outbox'], 'readwrite', async (s) => {
+            const prev = await reqToPromise(s.ingredients.get(item.id));
+            const now = new Date().toISOString();
+            if (!prev || Number(prev.cost) !== Number(item.cost)) item.costUpdatedAt = now;
+            if (!prev || Number(prev.stock) !== Number(item.stock)) item.stockUpdatedAt = now;
+            item.updatedAt = now;
             s.ingredients.put(item);
             s.outbox.put({ id: uid('ob'), entity: 'ingredients', entityId: item.id, op: 'upsert', payload: item, at: new Date().toISOString(), synced: 0 });
             return item;
@@ -1580,8 +1627,10 @@
     }
 
     async function saveRecipe(recipe) {
+        recipe = Object.assign({}, recipe, { updatedAt: recipe.updatedAt || new Date().toISOString() });
         return run(['recipes', 'outbox'], 'readwrite', (s) => {
             s.recipes.put(recipe);
+            s.outbox.put({ id: uid('ob'), entity: 'recipes', entityId: recipe.productId, op: 'upsert', payload: recipe, at: recipe.updatedAt, synced: 0 });
             s.outbox.put({ id: uid('ob'), entity: 'recipes', entityId: recipe.productId, op: 'upsert', payload: recipe, at: new Date().toISOString(), synced: 0 });
             return recipe;
         });
@@ -1805,6 +1854,7 @@
         listExpenses,
         deleteExpense,
         listPurchasesRange,
+        cleanupEmptyOrders,
         auditLog,
         setSystemSetting,
         upgradeFrom: () => upgradeFrom,

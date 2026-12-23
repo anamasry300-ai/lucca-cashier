@@ -10,7 +10,7 @@
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
     // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
-    const APP_VERSION = '2.14.0';
+    const APP_VERSION = '2.15.0';
 
     const state = {
         tables: [],
@@ -1348,6 +1348,8 @@
 
     async function afterLogin(user) {
         if (window.LuccaSync) window.LuccaSync.start();
+        // صيانة يومية: تنضيف الأوردرات الفاضية القديمة (المدير بس، ومرة في اليوم)
+        try { await S.maintenance.cleanupEmptyOrders(); } catch (e) { /* مش حرج */ }
         hideAuth();
         applyRole();
         const idle = await S.settings.get('idleMinutes', A.DEFAULT_IDLE_MINUTES);

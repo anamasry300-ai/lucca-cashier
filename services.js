@@ -1021,6 +1021,22 @@
 
     // ================= التقارير =================
 
+
+    // ================= صيانة =================
+    const MaintenanceService = {
+        /** تنضيف الأوردرات المفتوحة الفاضية — مرة في اليوم، للمدير بس. */
+        async cleanupEmptyOrders(force) {
+            const me = guardManager();
+            const last = await Repo.getSetting('lastEmptyCleanup', null);
+            const day = DB.dayKey();
+            if (!force && last === day) return { skipped: true, removed: 0 };
+            const removed = await Repo.cleanupEmptyOrders();
+            await Repo.setSetting('lastEmptyCleanup', day);
+            if (removed) await Repo.auditLog('orders.cleanup_empty', { removed: removed }, actorInfo());
+            return { skipped: false, removed: removed };
+        }
+    };
+
     // ================= المصروفات =================
     const EXPENSE_CATEGORIES = ['كهرباء', 'ماية', 'غاز', 'نت', 'إيجار', 'مرتبات', 'صيانة', 'نقل', 'أخرى'];
 
@@ -1239,6 +1255,7 @@
         inventory: InventoryService,
         purchases: PurchaseService,
         expenses: ExpenseService,
+        maintenance: MaintenanceService,
         suppliers: SupplierService,
         prices: PriceService,
         cost: CostService,
