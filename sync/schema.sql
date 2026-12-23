@@ -6,3 +6,4 @@ CREATE TABLE IF NOT EXISTS changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, resta
 CREATE INDEX IF NOT EXISTS changes_rest ON changes(restaurant_id, seq);
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS changes_pay_uniq ON changes(restaurant_id, entity_id) WHERE entity = 'payments';
+CREATE TABLE IF NOT EXISTS ai_usage (device_id TEXT NOT NULL, day TEXT NOT NULL, count INTEGER DEFAULT 0, PRIMARY KEY (device_id, day));

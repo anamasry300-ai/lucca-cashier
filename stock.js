@@ -6,6 +6,7 @@
     'use strict';
 
     const S = window.LuccaServices;
+    const F = window.LuccaFormat;
     const $ = (sel, root) => (root || document).querySelector(sel);
     const el = (tag, cls, text) => {
         const n = document.createElement(tag);
@@ -13,7 +14,7 @@
         if (text != null) n.textContent = text;
         return n;
     };
-    const money = (n) => (Number(n) || 0).toFixed(2).replace(/\.00$/, '') + ' ج.م';
+    const money = F.money;
 
     function toast(msg, kind) {
         const t = document.getElementById('toast');
@@ -38,6 +39,19 @@
         addBtn.type = 'button';
         addBtn.onclick = () => ingredientModal(null, () => renderStock(root));
         head.appendChild(addBtn);
+        if (!rows.length) {
+            const seedBtn = el('button', 'btn small ghost', '⬇️ خامات أساسية');
+            seedBtn.type = 'button';
+            seedBtn.title = 'تحميل ١٣ خامة أساسية بأسعار مبدئية تعدّلها';
+            seedBtn.onclick = async () => {
+                try {
+                    const r = await S.inventory.seedDefaults();
+                    toast('اتضاف ' + r.added + ' خامة بأسعار مبدئية — عدّل الأسعار على مزاجك', 'ok');
+                    await renderStock(root);
+                } catch (e) { toast(e.message, 'error'); }
+            };
+            head.appendChild(seedBtn);
+        }
         card.appendChild(head);
 
         if (!rows.length) {
@@ -59,7 +73,7 @@
             const plus = el('button', 'btn small ghost', '+');
             plus.type = 'button';
             plus.onclick = async () => {
-                const q = prompt('إضافة كمية ' + r.name + ' (' + r.unit + '):', '1');
+                const q = prompt(F.digits('إضافة كمية ' + r.name + ' (' + r.unit + '):'), '1');
                 if (!q) return;
                 try { await S.inventory.adjust(r.id, Number(q), 'adjust'); await renderStock(root); }
                 catch (e) { toast(e.message, 'error'); }
@@ -67,7 +81,7 @@
             const minus = el('button', 'btn small ghost', '−');
             minus.type = 'button';
             minus.onclick = async () => {
-                const q = prompt('خصم كمية ' + r.name + ' (' + r.unit + '):', '1');
+                const q = prompt(F.digits('خصم كمية ' + r.name + ' (' + r.unit + '):'), '1');
                 if (!q) return;
                 try { await S.inventory.adjust(r.id, -Math.abs(Number(q)), 'waste'); await renderStock(root); }
                 catch (e) { toast(e.message, 'error'); }
@@ -142,33 +156,406 @@
     }
 
     // ================= المشتريات =================
-    async function renderPurchases(root) {
-        const [items, purchases] = await Promise.all([S.inventory.list(), S.purchases.list(30)]);
+    // ================== الجرد ==================
+    let countDraft = {};   // ingredientId -> القيمة المكتوبة
 
+    async function renderCount(root) {
+        const rows = await S.inventory.list();
+        const card = el('div', 'list-card');
+        const head = el('div');
+        head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;';
+        head.appendChild(el('h2', null, 'جرد فعلي (' + rows.length + ' مكوّن)'));
+        card.appendChild(head);
+        card.appendChild(el('p', 'muted', 'اكتب الكمية اللي عدّيتها فعليًا جنب كل مكوّن. اللي تسيبه فاضي مش هيتغير. عند الحفظ المخزون بيظبط على المعدود، وكل فرق بيتسجل حركة "جرد" باسمك.'));
+        if (!rows.length) {
+            card.appendChild(el('p', 'muted', 'مفيش مكوّنات لسه — ضيفها من تبويب المخزون الأول.'));
+            root.appendChild(card);
+            return;
+        }
+
+        const list = el('div', 'count-list');
+        rows.forEach((r) => {
+            const line = el('div', 'count-row');
+            const info = el('div', 'count-info');
+            info.appendChild(el('div', 'count-name', r.name));
+            info.appendChild(el('div', 'count-expected', 'المتوقع: ' + F.number(r.stock || 0) + ' ' + r.unit));
+            line.appendChild(info);
+
+            const input = document.createElement('input');
+            input.type = 'number';
+            input.step = '0.001';
+            input.inputMode = 'decimal';
+            input.className = 'count-input';
+            input.placeholder = 'المعدود';
+            input.value = countDraft[r.id] != null ? countDraft[r.id] : '';
+            const diffEl = el('div', 'count-diff');
+            const paint = () => {
+                const raw = input.value;
+                if (raw === '') { diffEl.textContent = ''; diffEl.className = 'count-diff'; return; }
+                const diff = Math.round((Number(raw) - Number(r.stock || 0)) * 1000) / 1000;
+                diffEl.textContent = (diff > 0 ? '+' : '') + F.number(diff) + ' ' + r.unit;
+                diffEl.className = 'count-diff' + (diff > 0 ? ' up' : diff < 0 ? ' down' : ' zero');
+            };
+            input.oninput = () => { countDraft[r.id] = input.value; paint(); };
+            paint();
+            line.appendChild(input);
+            line.appendChild(diffEl);
+            list.appendChild(line);
+        });
+        card.appendChild(list);
+
+        const note = document.createElement('input');
+        note.type = 'text';
+        note.id = 'stocktakeNote';
+        note.placeholder = 'ملاحظة (اختياري) — مثال: جرد آخر اليوم';
+        note.className = 'count-note';
+        card.appendChild(note);
+
+        const actions = el('div', 'row-actions');
+        const save = el('button', 'btn', '✅ حفظ الجرد');
+        save.type = 'button';
+        save.onclick = async () => {
+            const payload = Object.keys(countDraft).filter((k) => countDraft[k] !== '').map((k) => ({ ingredientId: k, counted: countDraft[k] }));
+            if (!payload.length) { toast('اكتب كمية معدودة لصنف واحد على الأقل', 'error'); return; }
+            if (!confirm('حفظ الجرد وتظبيط المخزون على ' + payload.length + ' صنف؟')) return;
+            try {
+                const rec = await S.inventory.stocktake({ note: note.value, rows: payload });
+                countDraft = {};
+                toast('تم حفظ الجرد ' + rec.id + ' — فرق ' + money(rec.totals.diffValue), 'ok');
+                await renderStock(root);
+            } catch (e) { toast(e.message || 'تعذر الحفظ', 'error'); }
+        };
+        const clear = el('button', 'btn ghost', 'مسح المكتوب');
+        clear.type = 'button';
+        clear.onclick = () => { countDraft = {}; renderStock(root); };
+        actions.appendChild(save); actions.appendChild(clear);
+        card.appendChild(actions);
+        root.appendChild(card);
+
+        // سجل الجردات
+        const history = await S.inventory.stocktakes(20);
+        const histCard = el('div', 'list-card');
+        histCard.appendChild(el('h2', null, 'جردات محفوظة (' + history.length + ')'));
+        if (!history.length) histCard.appendChild(el('p', 'muted', 'لسه مفيش جرد محفوظ.'));
+        history.forEach((h) => {
+            const row = el('div', 'list-row');
+            const left = el('div');
+            left.appendChild(el('div', 'strong', h.id));
+            left.appendChild(el('div', 'muted', F.day(h.day) + ' · ' + F.number(h.totals.items) + ' صنف · ' + (h.totals.withDiff ? F.number(h.totals.withDiff) + ' بفروق' : 'مطابق')));
+            row.appendChild(left);
+            const right = el('div');
+            right.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap';
+            const val = el('b', null, (h.totals.diffValue > 0 ? '+' : '') + money(h.totals.diffValue));
+            val.className = h.totals.diffValue < 0 ? 'danger' : '';
+            right.appendChild(val);
+            const open = el('button', 'btn small ghost', 'تفاصيل');
+            open.type = 'button';
+            open.onclick = () => showStocktake(h);
+            right.appendChild(open);
+            const csv = el('button', 'btn small ghost', 'CSV');
+            csv.type = 'button';
+            csv.onclick = () => downloadStocktakeCsv(h);
+            right.appendChild(csv);
+            row.appendChild(right);
+            histCard.appendChild(row);
+        });
+        root.appendChild(histCard);
+    }
+
+    function showStocktake(h) {
+        const modal = el('div', 'modal');
+        const card = el('div', 'modal-card');
+        card.appendChild(el('h2', null, 'جرد ' + h.id));
+        card.appendChild(el('p', 'muted', F.day(h.day) + (h.note ? ' · ' + h.note : '')));
+        const table = el('div', 'count-list');
+        (h.rows || []).forEach((r) => {
+            const line = el('div', 'count-row');
+            const info = el('div', 'count-info');
+            info.appendChild(el('div', 'count-name', r.name));
+            info.appendChild(el('div', 'count-expected', 'متوقع ' + F.number(r.expected) + ' · معدود ' + F.number(r.counted) + ' ' + r.unit));
+            line.appendChild(info);
+            const diff = el('div', 'count-diff' + (r.diff > 0 ? ' up' : r.diff < 0 ? ' down' : ' zero'), (r.diff > 0 ? '+' : '') + F.number(r.diff));
+            line.appendChild(diff);
+            table.appendChild(line);
+        });
+        card.appendChild(table);
+        card.appendChild(el('p', 'muted', 'قيمة الفرق: ' + money(h.totals.diffValue)));
+        const actions = el('div', 'modal-actions');
+        const close = el('button', 'btn', 'رجوع');
+        close.type = 'button';
+        close.onclick = () => modal.remove();
+        actions.appendChild(close);
+        card.appendChild(actions);
+        modal.appendChild(card);
+        document.body.appendChild(modal);
+    }
+
+    function downloadStocktakeCsv(h) {
+        const lines = [['الصنف', 'الوحدة', 'المتوقع', 'المعدود', 'الفرق', 'التكلفة/وحدة', 'قيمة الفرق']];
+        (h.rows || []).forEach((r) => lines.push([r.name, r.unit, r.expected, r.counted, r.diff, r.cost || 0, Math.round(r.diff * (r.cost || 0) * 100) / 100]));
+        lines.push(['', '', '', '', '', 'الإجمالي', h.totals.diffValue]);
+        const csv = '\uFEFF' + lines.map((row) => row.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'lucca-stocktake-' + h.id + '.csv';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }
+
+    async function renderPurchases(root) {
+        const [items, purchases, suppliers, balances] = await Promise.all([
+            S.inventory.list(), S.purchases.list(30), S.suppliers.list(), S.suppliers.balances()
+        ]);
+
+        // ---------- تنبيهات الأسعار ----------
+        const alertsCard = await alertsSection(root);
+        if (alertsCard) root.appendChild(alertsCard);
+
+        // ---------- الموردين والأرصدة ----------
+        const supCard = el('div', 'list-card');
+        const supHead = el('div');
+        supHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;';
+        supHead.appendChild(el('h2', null, 'الموردين'));
+        const addSup = el('button', 'btn small ghost', '➕ مورد جديد');
+        addSup.type = 'button';
+        addSup.onclick = () => supplierModal(null, () => renderStock(root));
+        supHead.appendChild(addSup);
+        supCard.appendChild(supHead);
+
+        if (!balances.length) {
+            supCard.appendChild(el('p', 'muted', 'مفيش موردين لسه. ضيف مورد الأول عشان تقدر تسجل فاتورة آجلة.'));
+        } else {
+            balances.forEach((b) => {
+                const row = el('div', 'list-row');
+                const left = el('div');
+                left.appendChild(el('div', null, b.name));
+                const invLabel = b.invoices === 1 ? 'فاتورة واحدة' : (b.invoices === 2 ? 'فاتورتين' : b.invoices + ' فواتير');
+                const meta = (b.phone ? b.phone + ' · ' : '') + invLabel;
+                left.appendChild(el('div', 'muted', meta));
+                row.appendChild(left);
+                const right = el('div');
+                right.style.cssText = 'text-align:left;display:flex;flex-direction:column;gap:2px;';
+                const dueEl = el('strong', null, 'متبقي ' + money(b.due));
+                dueEl.style.color = b.due > 0 ? 'var(--danger, #b00020)' : 'inherit';
+                dueEl.style.whiteSpace = 'nowrap';
+                right.appendChild(dueEl);
+                if (b.oldestDue) {
+                    const od = el('span', 'muted', 'أقدم استحقاق ' + F.day(b.oldestDue));
+                    od.style.whiteSpace = 'nowrap';
+                    right.appendChild(od);
+                }
+                row.appendChild(right);
+                row.onclick = () => supplierModal(b, () => renderStock(root));
+                supCard.appendChild(row);
+            });
+        }
+        root.appendChild(supCard);
+
+        // ---------- الفواتير ----------
         const card = el('div', 'list-card');
         const head = el('div');
         head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;';
         head.appendChild(el('h2', null, 'آخر المشتريات'));
         const addBtn = el('button', 'btn small', '🧾 تسجيل فاتورة مشتريات');
         addBtn.type = 'button';
-        addBtn.onclick = () => purchaseModal(items, () => renderStock(root));
+        addBtn.onclick = () => purchaseModal(items, suppliers, () => renderStock(root));
         head.appendChild(addBtn);
         card.appendChild(head);
 
+        const supName = {};
+        suppliers.forEach((x) => { supName[x.id] = x.name; });
         if (!purchases.length) card.appendChild(el('p', 'muted', 'مفيش مشتريات مسجلة.'));
         purchases.forEach((p) => {
+            const total = Math.round((Number(p.total) || 0) * 100) / 100;
+            const paid = Math.round((Number(p.paid) || 0) * 100) / 100;
+            const due = Math.round((total - paid) * 100) / 100;
             const row = el('div', 'list-row');
             const left = el('div');
-            left.appendChild(el('div', null, (p.invoiceNo ? ('فاتورة ' + p.invoiceNo) : 'فاتورة مشتريات') + ' — ' + new Date(p.at).toLocaleDateString('ar-EG')));
-            left.appendChild(el('div', 'muted', (p.items || []).length + ' بند · ' + (p.by && p.by.name ? ('سجلها ' + p.by.name) : '')));
+            const title = (p.invoiceNo ? ('فاتورة ' + p.invoiceNo) : 'فاتورة مشتريات') + ' — ' + F.day(p.at);
+            left.appendChild(el('div', null, title));
+            const bits = [];
+            if (p.supplierId && supName[p.supplierId]) bits.push(supName[p.supplierId]);
+            bits.push((p.items || []).length + ' بند');
+            bits.push(p.payType === 'credit' ? 'آجل' : 'نقدي');
+            if (p.dueDate && p.payType === 'credit') bits.push('استحقاق ' + F.day(p.dueDate));
+            left.appendChild(el('div', 'muted', bits.join(' · ')));
             row.appendChild(left);
-            row.appendChild(el('strong', null, money(p.total)));
+            const right = el('div');
+            right.style.cssText = 'text-align:left;display:flex;flex-direction:column;gap:2px;';
+            const totalEl = el('strong', null, money(total));
+            totalEl.style.whiteSpace = 'nowrap';
+            right.appendChild(totalEl);
+            if (due > 0.009) {
+                const d = el('span', null, 'متبقي ' + money(due));
+                d.style.color = 'var(--danger, #b00020)';
+                d.style.whiteSpace = 'nowrap';
+                right.appendChild(d);
+                const pay = el('button', 'btn small ghost', '💵 دفعة');
+                pay.type = 'button';
+                pay.onclick = () => paymentModal(p, () => renderStock(root));
+                right.appendChild(pay);
+            } else if (p.payType === 'credit') {
+                right.appendChild(el('span', 'muted', 'مسددة ✓'));
+            }
+            row.appendChild(right);
             card.appendChild(row);
         });
         root.appendChild(card);
     }
 
-    function purchaseModal(ingredients, done) {
+    function supplierModal(existing, done) {
+        const modal = el('div', 'modal');
+        const card = el('div', 'modal-card');
+        card.appendChild(el('h2', null, existing ? 'تعديل مورد' : 'مورد جديد'));
+
+        const name = document.createElement('input');
+        name.type = 'text';
+        name.placeholder = 'اسم المورد';
+        name.value = existing ? existing.name : '';
+        const ln = el('label', null, 'الاسم'); ln.appendChild(name); card.appendChild(ln);
+
+        const phone = document.createElement('input');
+        phone.type = 'tel';
+        phone.inputMode = 'tel';
+        phone.placeholder = 'رقم التليفون (اختياري)';
+        phone.value = existing ? (existing.phone || '') : '';
+        const lp = el('label', null, 'التليفون'); lp.appendChild(phone); card.appendChild(lp);
+
+        const notes = document.createElement('input');
+        notes.type = 'text';
+        notes.placeholder = 'ملاحظات (اختياري)';
+        notes.value = existing ? (existing.notes || '') : '';
+        const lno = el('label', null, 'ملاحظات'); lno.appendChild(notes); card.appendChild(lno);
+
+        if (existing && existing.invoices > 0) {
+            const info = el('p', 'muted', 'إجمالي فواتيره ' + money(existing.total) + ' · مدفوع ' + money(existing.paid) + ' · متبقي ' + money(existing.due) + (existing.oldestDue ? (' · أقدم استحقاق ' + F.day(existing.oldestDue)) : ''));
+            card.appendChild(info);
+            const stmt = el('button', 'btn small ghost', '📄 كشف حساب');
+            stmt.type = 'button';
+            stmt.onclick = () => supplierStatement(existing);
+            card.appendChild(stmt);
+        }
+
+        const actions = el('div', 'modal-actions');
+        const cancel = el('button', 'btn ghost', 'رجوع');
+        cancel.type = 'button';
+        cancel.onclick = () => document.body.removeChild(modal);
+        const save = el('button', 'btn', 'حفظ');
+        save.type = 'button';
+        save.onclick = async () => {
+            save.disabled = true;
+            try {
+                await S.suppliers.save({ id: existing ? existing.id : null, name: name.value, phone: phone.value, notes: notes.value });
+                document.body.removeChild(modal);
+                toast('تم حفظ المورد ✓', 'ok');
+                done && done();
+            } catch (e) {
+                toast(e.message || 'تعذر الحفظ', 'error');
+                save.disabled = false;
+            }
+        };
+        actions.appendChild(cancel); actions.appendChild(save);
+        card.appendChild(actions);
+        modal.appendChild(card);
+        document.body.appendChild(modal);
+        setTimeout(() => name.focus(), 50);
+    }
+
+    /** كشف حساب مورد: كل فواتيره ودفعاته وترتيبها بالتاريخ. */
+    async function supplierStatement(supplier) {
+        let purchases = [];
+        try { purchases = await S.purchases.list(200); } catch (e) { toast(e.message || 'تعذر التحميل', 'error'); return; }
+        const mine = purchases.filter((p) => p.supplierId === supplier.id)
+            .sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+
+        const modal = el('div', 'modal');
+        const card = el('div', 'modal-card');
+        card.appendChild(el('h2', null, 'كشف حساب — ' + supplier.name));
+        card.appendChild(el('p', 'muted', 'إجمالي ' + money(supplier.total) + ' · مدفوع ' + money(supplier.paid) + ' · متبقي ' + money(supplier.due)));
+
+        if (!mine.length) {
+            card.appendChild(el('p', 'muted', 'مفيش فواتير مسجلة للمورد ده.'));
+        } else {
+            let running = 0;
+            mine.forEach((p) => {
+                const total = Math.round((Number(p.total) || 0) * 100) / 100;
+                const paid = Math.round((Number(p.paid) || 0) * 100) / 100;
+                running = Math.round((running + (total - paid)) * 100) / 100;
+                const row = el('div', 'list-row');
+                const left = el('div');
+                left.appendChild(el('div', null, F.day(p.at) + (p.invoiceNo ? (' · فاتورة ' + p.invoiceNo) : '') + (p.payType === 'credit' ? ' · آجل' : ' · نقدي')));
+                const parts = ['إجمالي ' + money(total), 'مدفوع ' + money(paid)];
+                if (total - paid > 0.009) parts.push('متبقي ' + money(total - paid));
+                if (p.dueDate && p.payType === 'credit') parts.push('استحقاق ' + F.day(p.dueDate));
+                left.appendChild(el('div', 'muted', parts.join(' · ')));
+                row.appendChild(left);
+                const right = el('div');
+                right.style.cssText = 'text-align:left;';
+                const bal = el('strong', null, 'الرصيد ' + money(running));
+                bal.style.whiteSpace = 'nowrap';
+                right.appendChild(bal);
+                row.appendChild(right);
+                card.appendChild(row);
+            });
+        }
+
+        const actions = el('div', 'modal-actions');
+        const close = el('button', 'btn ghost', 'رجوع');
+        close.type = 'button';
+        close.onclick = () => document.body.removeChild(modal);
+        actions.appendChild(close);
+        card.appendChild(actions);
+        modal.appendChild(card);
+        document.body.appendChild(modal);
+    }
+
+    function paymentModal(purchase, done) {
+        const total = Math.round((Number(purchase.total) || 0) * 100) / 100;
+        const paid = Math.round((Number(purchase.paid) || 0) * 100) / 100;
+        const due = Math.round((total - paid) * 100) / 100;
+        const modal = el('div', 'modal');
+        const card = el('div', 'modal-card');
+        card.appendChild(el('h2', null, 'دفعة على فاتورة'));
+        card.appendChild(el('p', 'muted', 'المتبقي على الفاتورة: ' + money(due)));
+
+        const amount = document.createElement('input');
+        amount.type = 'number';
+        amount.min = '0';
+        amount.step = '0.01';
+        amount.value = String(due);
+        const la = el('label', null, 'المبلغ'); la.appendChild(amount); card.appendChild(la);
+
+        const note = document.createElement('input');
+        note.type = 'text';
+        note.placeholder = 'ملاحظة (اختياري)';
+        const ln = el('label', null, 'ملاحظة'); ln.appendChild(note); card.appendChild(ln);
+
+        const actions = el('div', 'modal-actions');
+        const cancel = el('button', 'btn ghost', 'رجوع');
+        cancel.type = 'button';
+        cancel.onclick = () => document.body.removeChild(modal);
+        const save = el('button', 'btn', 'تسجيل الدفعة');
+        save.type = 'button';
+        save.onclick = async () => {
+            save.disabled = true;
+            try {
+                await S.purchases.pay(purchase.id, amount.value, 'cash', note.value);
+                document.body.removeChild(modal);
+                toast('تم تسجيل الدفعة ✓', 'ok');
+                done && done();
+            } catch (e) {
+                toast(e.message || 'تعذر التسجيل', 'error');
+                save.disabled = false;
+            }
+        };
+        actions.appendChild(cancel); actions.appendChild(save);
+        card.appendChild(actions);
+        modal.appendChild(card);
+        document.body.appendChild(modal);
+    }
+
+    function purchaseModal(ingredients, suppliers, done) {
         if (!ingredients.length) { toast('ضيف مكوّنات الأول في تبويب المخزون', 'error'); return; }
         const modal = el('div', 'modal');
         const card = el('div', 'modal-card');
@@ -181,6 +568,50 @@
         l0.appendChild(invoiceNo);
         card.appendChild(l0);
 
+        // المورد
+        const supplier = document.createElement('select');
+        const optNone = document.createElement('option');
+        optNone.value = '';
+        optNone.textContent = 'بدون مورد';
+        supplier.appendChild(optNone);
+        (suppliers || []).forEach((sp) => {
+            const o = document.createElement('option');
+            o.value = sp.id;
+            o.textContent = sp.name;
+            supplier.appendChild(o);
+        });
+        const lsup = el('label', null, 'المورد'); lsup.appendChild(supplier); card.appendChild(lsup);
+
+        // نقدي / آجل
+        const payType = document.createElement('select');
+        [['cash', 'نقدي — اتدفعت بالكامل'], ['credit', 'آجل — على الحساب']].forEach(([v, t]) => {
+            const o = document.createElement('option');
+            o.value = v;
+            o.textContent = t;
+            payType.appendChild(o);
+        });
+        const lpt = el('label', null, 'نوع الدفع'); lpt.appendChild(payType); card.appendChild(lpt);
+
+        const creditBox = el('div');
+        creditBox.style.cssText = 'display:none;gap:10px;grid-template-columns:1fr 1fr;';
+        const dueDate = document.createElement('input');
+        dueDate.type = 'date';
+        const ldue = el('label', null, 'تاريخ الاستحقاق'); ldue.appendChild(dueDate);
+        const paidNow = document.createElement('input');
+        paidNow.type = 'number'; paidNow.min = '0'; paidNow.step = '0.01'; paidNow.placeholder = 'دفعة أولى (اختياري)';
+        const lpaid = el('label', null, 'دفعة أولى'); lpaid.appendChild(paidNow);
+        creditBox.appendChild(ldue); creditBox.appendChild(lpaid);
+        card.appendChild(creditBox);
+
+        payType.onchange = () => {
+            const credit = payType.value === 'credit';
+            creditBox.style.display = credit ? 'grid' : 'none';
+            if (credit && !supplier.value) {
+                const first = (suppliers || [])[0];
+                if (first) supplier.value = first.id;
+            }
+        };
+
         const linesBox = el('div');
         linesBox.style.cssText = 'display:grid;gap:10px;margin-top:12px;';
         card.appendChild(linesBox);
@@ -191,7 +622,7 @@
 
         function addLine() {
             const row = el('div');
-            row.style.cssText = 'display:grid;grid-template-columns:1.4fr .7fr .8fr auto;gap:8px;align-items:center;';
+            row.style.cssText = 'display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,.7fr) minmax(0,.8fr) auto;gap:8px;align-items:center;';
             const sel = document.createElement('select');
             ingredients.forEach((i) => {
                 const o = document.createElement('option');
@@ -215,6 +646,7 @@
             const del = el('button', 'btn small ghost', '✕');
             del.type = 'button';
             del.onclick = () => { linesBox.removeChild(row); recalc(); };
+            [sel, qty, unitCost].forEach((n) => { n.style.minWidth = '0'; n.style.width = '100%'; });
             row.appendChild(sel); row.appendChild(qty); row.appendChild(unitCost); row.appendChild(del);
             row._fields = { sel, qty, unitCost };
             linesBox.appendChild(row);
@@ -250,10 +682,21 @@
         save.onclick = async () => {
             save.disabled = true;
             try {
-                await S.purchases.create({ invoiceNo: invoiceNo.value, items: collect() });
+                const res = await S.purchases.create({
+                    invoiceNo: invoiceNo.value,
+                    supplierId: supplier.value || null,
+                    payType: payType.value,
+                    dueDate: dueDate.value || null,
+                    paid: paidNow.value,
+                    items: collect()
+                });
                 document.body.removeChild(modal);
                 toast('تم تسجيل المشتريات وتحديث المخزون ✓', 'ok');
-                done && done();
+                if (res && res.alerts && res.alerts.length) {
+                    alertsModal(res.alerts, () => { done && done(); });
+                } else {
+                    done && done();
+                }
             } catch (e) {
                 toast(e.message || 'تعذر التسجيل', 'error');
                 save.disabled = false;
@@ -263,6 +706,99 @@
         card.appendChild(actions);
         modal.appendChild(card);
         document.body.appendChild(modal);
+    }
+
+    // ---------- تنبيهات الأسعار (باتمان) ----------
+    const ALERT_REASONS = ['غلاوة السوق', 'مورد تاني', 'جودة أعلى', 'كمية أقل', 'سعر غلط', 'تجربة صنف جديد'];
+
+    async function alertsSection(root) {
+        let list = [];
+        try { list = await S.prices.pending(); } catch (e) { return null; }
+        if (!list.length) return null;
+        const card = el('div', 'list-card');
+        const head = el('div');
+        head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;';
+        head.appendChild(el('h2', null, 'تنبيهات الأسعار (' + list.length + ')'));
+        card.appendChild(head);
+        card.appendChild(el('p', 'muted', 'باتمان لاحظ فروق في أسعار الشراء — اكتب السبب عشان ميسألش تاني على نفس الحالة.'));
+        list.slice(0, 12).forEach((a) => {
+            const row = el('div', 'list-row');
+            const left = el('div');
+            const msg = el('div', null, a.message);
+            msg.style.fontWeight = '700';
+            left.appendChild(msg);
+            left.appendChild(el('div', 'muted', a.ingredientName + (a.unit ? ' (' + a.unit + ')' : '') + ' · ' + F.day(a.at)));
+            row.appendChild(left);
+            const btn = el('button', 'btn small ghost', '✍️ السبب');
+            btn.type = 'button';
+            btn.style.whiteSpace = 'nowrap';
+            btn.onclick = () => alertReasonModal(a, () => renderStock(root));
+            row.appendChild(btn);
+            card.appendChild(row);
+        });
+        return card;
+    }
+
+    function alertReasonModal(alert, done) {
+        const modal = el('div', 'modal');
+        const card = el('div', 'modal-card');
+        card.appendChild(el('h2', null, 'باتمان بيسأل'));
+        const q = el('p', null, alert.message);
+        q.style.cssText = 'font-weight:700;font-size:1.02rem;line-height:1.5;';
+        card.appendChild(q);
+
+        const note = document.createElement('input');
+        note.type = 'text';
+        note.placeholder = 'اكتب السبب بكلامك';
+        const ln = el('label', null, 'السبب');
+        ln.appendChild(note);
+        card.appendChild(ln);
+
+        const chips = el('div');
+        chips.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;';
+        ALERT_REASONS.forEach((r) => {
+            const c = el('button', 'btn small ghost', r);
+            c.type = 'button';
+            c.onclick = () => { note.value = r; note.focus(); };
+            chips.appendChild(c);
+        });
+        card.appendChild(chips);
+
+        const actions = el('div', 'modal-actions');
+        const skip = el('button', 'btn ghost', 'بعدين');
+        skip.type = 'button';
+        skip.onclick = () => { document.body.removeChild(modal); done && done(); };
+        const save = el('button', 'btn', 'سجّل السبب');
+        save.type = 'button';
+        save.onclick = async () => {
+            save.disabled = true;
+            try {
+                await S.prices.resolve(alert.id, 'noted', note.value || 'بدون سبب');
+                document.body.removeChild(modal);
+                toast('اتسجل ✓ مش هيسأل تاني على الحالة دي', 'ok');
+                done && done();
+            } catch (e) {
+                toast(e.message || 'تعذر التسجيل', 'error');
+                save.disabled = false;
+            }
+        };
+        actions.appendChild(skip);
+        actions.appendChild(save);
+        card.appendChild(actions);
+        modal.appendChild(card);
+        document.body.appendChild(modal);
+        setTimeout(() => note.focus(), 50);
+    }
+
+    /** بعد تسجيل فاتورة فيها تنبيهات: بيسأل سؤال واحد ورا التاني. */
+    function alertsModal(alerts, done) {
+        let i = 0;
+        const next = () => {
+            if (i >= alerts.length) { done && done(); return; }
+            const a = alerts[i++];
+            alertReasonModal(a, next);
+        };
+        next();
     }
 
     // ================= الكوست =================
@@ -496,10 +1032,62 @@
     }
 
     // ================= الغلاف =================
+
+    /** المصروفات: إضافة سريعة + قائمة الشهر + الإجمالي. */
+    async function renderExpenses(root) {
+        const from = DB.dayKey(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+        const to = DB.dayKey();
+        const sum = await S.expenses.summary(from, to);
+        const card = el('div', 'list-card');
+        card.appendChild(el('h2', null, 'مصروفات الشهر (' + money(sum.total) + ')'));
+
+        const form = el('div');
+        form.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0;';
+        const cat = el('select');
+        S.expenses.categories.forEach((c) => { const o = el('option', null, c); o.value = c; cat.appendChild(o); });
+        const amount = el('input');
+        amount.type = 'number';
+        amount.min = '0';
+        amount.placeholder = 'المبلغ (ج.م)';
+        const note = el('input');
+        note.type = 'text';
+        note.placeholder = 'ملاحظة (اختياري)';
+        note.style.gridColumn = '1 / -1';
+        const addBtn = el('button', 'btn small', '➕ إضافة مصروف');
+        addBtn.type = 'button';
+        addBtn.onclick = async () => {
+            try {
+                await S.expenses.create({ category: cat.value, amount: amount.value, note: note.value });
+                toast('اتسجل المصروف ✓', 'ok');
+                await renderStock(root);
+            } catch (e) { toast(e.message, 'error'); }
+        };
+        form.appendChild(cat); form.appendChild(amount); form.appendChild(note); form.appendChild(addBtn);
+        card.appendChild(form);
+
+        if (!sum.rows.length) {
+            card.appendChild(el('p', 'muted', 'مفيش مصروفات متسجلة الشهر ده. سجّل الكهرباء والإيجار والمرتبات هنا، وباتمان كمان بيسجلها بالكلام.'));
+        }
+        sum.rows.slice(0, 30).forEach((r) => {
+            const row = el('div', 'list-row');
+            const left = el('div');
+            const t = el('div');
+            t.style.cssText = 'font-weight:700;';
+            t.textContent = r.category + ' — ' + money(r.amount);
+            left.appendChild(t);
+            left.appendChild(el('div', 'muted', r.day + (r.note ? ' · ' + r.note : '')));
+            row.appendChild(left);
+            card.appendChild(row);
+        });
+        const byCat = Object.keys(sum.byCategory).map((k) => k + ': ' + money(sum.byCategory[k])).join(' · ');
+        if (byCat) card.appendChild(el('p', 'muted', byCat));
+        root.appendChild(card);
+    }
+
     async function renderStock(root) {
         root.innerHTML = '';
         const tabs = el('div', 'cat-tabs');
-        [['inv', '📦 المخزون'], ['pur', '🧾 المشتريات'], ['cost', '🧮 الكوست']].forEach(([id, label]) => {
+        [['inv', '📦 المخزون'], ['count', '📋 الجرد'], ['pur', '🧾 المشتريات'], ['exp', '💸 المصروفات'], ['cost', '🧮 الكوست']].forEach(([id, label]) => {
             const b = el('button', 'cat-tab' + (currentTab === id ? ' active' : ''), label);
             b.type = 'button';
             b.onclick = () => { currentTab = id; renderStock(root); };
@@ -509,7 +1097,9 @@
 
         try {
             if (currentTab === 'inv') await renderInventory(root);
+            else if (currentTab === 'count') await renderCount(root);
             else if (currentTab === 'pur') await renderPurchases(root);
+            else if (currentTab === 'exp') await renderExpenses(root);
             else await renderCosts(root);
         } catch (e) {
             root.appendChild(el('p', 'muted', e.message || 'تعذر تحميل البيانات'));
