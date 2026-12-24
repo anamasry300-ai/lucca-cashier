@@ -10,7 +10,7 @@
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
     // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
-    const APP_VERSION = '2.15.0';
+    const APP_VERSION = '2.16.0';
 
     const state = {
         tables: [],
@@ -381,6 +381,7 @@
         }
         unit.textContent = discountUnitLabel(type);
         unit.classList.toggle('percent', type === 'percent');
+        renderWheelControls(order);
         const hint = $('#discountHint');
         if (!hint) return;
         const parts = [];
@@ -435,6 +436,132 @@
         renderDiscountControls(state.order);
         state.discountDirty = true;
         scheduleDiscount();
+    }
+
+    // ================== كود عجلة الحظ ==================
+    const WHEEL_API = 'https://lucca-wheel.lucca-academy.workers.dev';
+    const WHEEL_DRINKS = ['specialty', 'coffee', 'hot', 'iced', 'milkshake', 'juice', 'smoothie', 'soda', 'cans', 'winter'];
+    const WHEEL_DESSERTS = ['desserts'];
+
+    function wheelCategoryOf(productId) {
+        const p = (state.products || []).find((x) => x.id === productId);
+        return p ? String(p.categoryId || '') : '';
+    }
+
+    /** مجموع الأصناف المشمولة في الكود — المشروبات أو الحلويات أو الطلب كله. */
+    function wheelEligible(order, scope) {
+        if (!order) return 0;
+        const items = order.items || [];
+        if (scope === 'all') return Number(order.subtotal) || 0;
+        const list = scope === 'dessert' ? WHEEL_DESSERTS : WHEEL_DRINKS;
+        const sum = items.reduce((acc, it) => {
+            if (list.indexOf(wheelCategoryOf(it.productId)) === -1) return acc;
+            return acc + (Number(it.price) || 0) * (Number(it.qty) || 0);
+        }, 0);
+        return Math.round(sum * 100) / 100;
+    }
+
+    function wheelSay(msg, kind) {
+        const box = $('#wheelHint');
+        if (!box) return;
+        box.hidden = !msg;
+        box.textContent = msg || '';
+        box.classList.toggle('err', kind === 'err');
+        box.classList.toggle('ok', kind === 'ok');
+    }
+
+    function wheelBusy(on) {
+        const btn = $('#wheelCodeBtn');
+        if (!btn) return;
+        btn.disabled = !!on;
+        if (on) btn.textContent = '…';
+        else btn.textContent = (state.order && state.order.wheel && state.order.wheel.code) ? 'شيل' : 'تطبيق';
+    }
+
+    function renderWheelControls(order) {
+        const row = $('#wheelRow');
+        const input = $('#wheelCodeInput');
+        const btn = $('#wheelCodeBtn');
+        const applied = !!(order && order.wheel && order.wheel.code);
+        if (row) row.classList.toggle('applied', applied);
+        if (applied) {
+            if (input) { input.value = order.wheel.code; input.disabled = true; }
+            if (btn && !btn.disabled) { btn.textContent = 'شيل'; btn.dataset.mode = 'remove'; }
+            wheelSay('✓ ' + order.wheel.label + ' — خصم ' + money(order.wheel.discount) + ' (' + order.wheel.code + ')', 'ok');
+        } else {
+            if (input) { input.disabled = false; if (input.value === (order && order.wheel && order.wheel.code)) input.value = ''; }
+            if (btn && !btn.disabled) { btn.textContent = 'تطبيق'; btn.dataset.mode = 'apply'; }
+            const box = $('#wheelHint');
+            if (box && box.classList.contains('ok')) wheelSay('', '');
+        }
+        const manual = $('#discountInput');
+        const unit = $('#discountUnit');
+        if (manual) manual.disabled = applied;
+        if (unit) unit.disabled = applied;
+    }
+
+    async function applyWheelCodeNow() {
+        if (!state.order) return;
+        const input = $('#wheelCodeInput');
+        const raw = (input && input.value || '').trim().toUpperCase();
+        if (!raw) { wheelSay('اكتب كود العجلة الأول', 'err'); return; }
+        if (state.order.wheel && state.order.wheel.code) { wheelSay('فيه كود متطبق على الطلب بالفعل', 'err'); return; }
+        wheelBusy(true);
+        wheelSay('بنتأكد من الكود…');
+        try {
+            const who = (window.LuccaAuth && window.LuccaAuth.currentUser) ? window.LuccaAuth.currentUser() : null;
+            const res = await fetch(WHEEL_API + '/api/redeem', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    code: raw,
+                    order_id: state.order.id,
+                    subtotal: state.order.subtotal || 0,
+                    eligible_map: { drinks: wheelEligible(state.order, 'drinks'), desserts: wheelEligible(state.order, 'dessert') },
+                    by: (who && who.name) || ''
+                })
+            });
+            let data = null;
+            try { data = await res.json(); } catch (e) { data = null; }
+            if (!res.ok || !data || !data.ok) {
+                wheelSay((data && data.message) || 'الكود مش مقبول', 'err');
+                return;
+            }
+            await S.order.applyWheelCode(state.order.id, {
+                code: data.code, label: data.label, percent: data.percent, scope: data.scope,
+                discount: data.discount, phone: data.phone, expiresAt: data.expires_at
+            });
+            state.order = await DB.getOrder(state.order.id);
+            renderCart();
+            toast('تم تطبيق كود العجلة — خصم ' + money(data.discount), 'ok');
+        } catch (err) {
+            wheelSay('النت واقع — الكود مش بيتحقق دلوقتي', 'err');
+        } finally {
+            wheelBusy(false);
+        }
+    }
+
+    async function removeWheelCodeNow() {
+        if (!state.order || !state.order.wheel) return;
+        const info = state.order.wheel;
+        wheelBusy(true);
+        try {
+            await fetch(WHEEL_API + '/api/release', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ code: info.code, order_id: state.order.id })
+            });
+        } catch (e) {}
+        try {
+            await S.order.clearWheelCode(state.order.id);
+            state.order = await DB.getOrder(state.order.id);
+            renderCart();
+            toast('اتشال كود العجلة', 'ok');
+        } catch (err) {
+            toast(err.message || 'مش عارف أشيل الكود', 'error');
+        } finally {
+            wheelBusy(false);
+        }
     }
 
     // ================== خصم الصنف ==================
@@ -1798,6 +1925,15 @@
         }
         const discountUnit = $('#discountUnit');
         if (discountUnit) discountUnit.onclick = toggleDiscountUnit;
+        const wheelBtn = $('#wheelCodeBtn');
+        if (wheelBtn) wheelBtn.onclick = () => {
+            if (state.order && state.order.wheel && state.order.wheel.code) removeWheelCodeNow();
+            else applyWheelCodeNow();
+        };
+        const wheelInput = $('#wheelCodeInput');
+        if (wheelInput) wheelInput.onkeydown = (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); applyWheelCodeNow(); }
+        };
         const itemDiscUnit = $('#itemDiscountUnit');
         if (itemDiscUnit) itemDiscUnit.onclick = () => {
             if (!state.itemDiscount) return;
