@@ -665,6 +665,64 @@
         });
     }
 
+    /**
+     * كود عجلة الحظ: السيرفر هو اللي بيتحقق من الكود وبيعلّمه مستخدم.
+     * هنا بنسجّل الكود على الطلب وبنطبّق الخصم كمبلغ (مش نسبة) عشان يبقى رقم ثابت ومقفول.
+     */
+    async function setWheelDiscount(orderId, info) {
+        return run(['orders', 'order_items', 'outbox', 'audit'], 'readwrite', async (s) => {
+            const order = await reqToPromise(s.orders.get(orderId));
+            if (!order) throw new Error('الطلب غير موجود');
+            if (order.status !== 'open') throw new Error('الطلب مقفول');
+            const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
+            const t = lineTotals(items);
+            const paid = Number(order.paidTotal) || 0;
+            const value = Math.max(0, Math.round((Number(info && info.discount) || 0) * 100) / 100);
+            const maxDiscount = Math.max(0, Math.round((t.subtotal - paid) * 100) / 100);
+            if (value > maxDiscount + 0.001) {
+                throw new Error('الخصم أكبر من المسموح — المدفوع ' + paid + ' ج.م، أقصى خصم ' + maxDiscount + ' ج.م.');
+            }
+            order.discountType = 'amount';
+            order.discountValue = value;
+            order.discount = value;
+            order.wheel = {
+                code: String((info && info.code) || ''),
+                label: String((info && info.label) || ''),
+                percent: Number(info && info.percent) || 0,
+                scope: String((info && info.scope) || ''),
+                discount: value,
+                phone: String((info && info.phone) || ''),
+                expiresAt: String((info && info.expiresAt) || ''),
+                appliedAt: new Date().toISOString(),
+                by: actor()
+            };
+            s.orders.put(order);
+            const updated = await recalcOrder(s, orderId);
+            s.audit.put({ id: uid('au'), at: new Date().toISOString(), action: 'order.wheel', orderId: orderId, detail: order.wheel.code + ' · ' + value + ' ج.م · ' + order.orderNumber, by: actor() });
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: new Date().toISOString(), synced: 0 });
+            return updated;
+        });
+    }
+
+    /** شيل كود العجلة والخصم اللي جاي منه. */
+    async function clearWheelDiscount(orderId) {
+        return run(['orders', 'order_items', 'outbox', 'audit'], 'readwrite', async (s) => {
+            const order = await reqToPromise(s.orders.get(orderId));
+            if (!order) throw new Error('الطلب غير موجود');
+            if (order.status !== 'open') throw new Error('الطلب مقفول');
+            const code = order.wheel && order.wheel.code ? order.wheel.code : '';
+            order.wheel = null;
+            order.discountType = 'amount';
+            order.discountValue = 0;
+            order.discount = 0;
+            s.orders.put(order);
+            const updated = await recalcOrder(s, orderId);
+            s.audit.put({ id: uid('au'), at: new Date().toISOString(), action: 'order.wheel.clear', orderId: orderId, detail: code + ' · ' + order.orderNumber, by: actor() });
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: updated, at: new Date().toISOString(), synced: 0 });
+            return updated;
+        });
+    }
+
     /** خصم على صنف واحد: {type:'amount'|'percent', value} أو رقم (مبلغ) للتوافق. */
     async function setItemDiscount(orderId, itemId, input) {
         return run(['orders', 'order_items', 'outbox', 'audit'], 'readwrite', async (s) => {
@@ -1830,6 +1888,8 @@
         addItem,
         changeQty,
         setDiscount,
+        setWheelDiscount,
+        clearWheelDiscount,
         setItemDiscount,
         settleOrder,
         addPayment,

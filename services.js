@@ -162,6 +162,24 @@
             return Repo.getOrder(orderId);
         },
 
+        /** كود عجلة الحظ: السيرفر بيرفض/بيقبل — هنا بنسجّل النتيجة على الطلب. */
+        async applyWheelCode(orderId, info) {
+            const order = await Repo.getOrder(orderId);
+            if (!order) fail('الطلب غير موجود');
+            if (order.status !== 'open') fail('الطلب مقفول');
+            if (order.wheel && order.wheel.code) fail('فيه كود عجلة متطبق على الطلب بالفعل');
+            if (!(Number(info && info.discount) > 0)) fail('الكود ده مش خصم');
+            return Repo.setWheelDiscount(orderId, info);
+        },
+
+        /** شيل كود العجلة (بيرجع الكود للسيرفر قبل كده عشان ميتحرقش). */
+        async clearWheelCode(orderId) {
+            const order = await Repo.getOrder(orderId);
+            if (!order) fail('الطلب غير موجود');
+            if (order.status !== 'open') fail('الطلب مقفول');
+            return Repo.clearWheelDiscount(orderId);
+        },
+
         /** خصم على صنف واحد. */
         async setItemDiscount(orderId, itemId, input) {
             const order = await Repo.getOrder(orderId);

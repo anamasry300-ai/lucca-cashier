@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.15.0">
+<link rel="stylesheet" href="app.css?v=2.16.0">
 </head>
 <body>
 
@@ -100,6 +100,14 @@
                     </span>
                 </div>
                 <div class="row discount-line" id="discountHint" hidden></div>
+                <div class="row wheel-row" id="wheelRow">
+                    <span>كود عجلة الحظ</span>
+                    <span class="discount-field">
+                        <input type="text" id="wheelCodeInput" class="wheel-code" placeholder="LUCCA-XXXXXX" maxlength="14" autocomplete="off" spellcheck="false" aria-label="كود عجلة الحظ">
+                        <button type="button" id="wheelCodeBtn" class="discount-unit wheel-btn" data-mode="apply">تطبيق</button>
+                    </span>
+                </div>
+                <div class="row discount-line wheel-line" id="wheelHint" hidden></div>
                 <div class="row total"><span>الإجمالي</span><span id="cartTotal">0 ج.م</span></div>
                 <div class="row paid-line" id="cartPaidLine" hidden></div>
             </div>
@@ -561,17 +569,17 @@
 <div id="toast" class="toast" hidden></div>
 <div id="luccaPrintStage" class="lucca-print-stage" aria-hidden="true"></div>
 
-<script src="format.js?v=2.15.0"></script>
-<script src="menu.js?v=2.15.0"></script>
-<script src="db.js?v=2.15.0"></script>
-<script src="auth.js?v=2.15.0"></script>
-<script src="services.js?v=2.15.0"></script>
-<script src="printer.js?v=2.15.0"></script>
-<script src="stock.js?v=2.15.0"></script>
-<script src="batman.js?v=2.15.0"></script>
-<script src="sync.js?v=2.15.0"></script>
-<script src="vendor/qrcode.js?v=2.15.0"></script>
-<script src="receipt.js?v=2.15.0"></script>
-<script src="app.js?v=2.15.0"></script>
+<script src="format.js?v=2.16.0"></script>
+<script src="menu.js?v=2.16.0"></script>
+<script src="db.js?v=2.16.0"></script>
+<script src="auth.js?v=2.16.0"></script>
+<script src="services.js?v=2.16.0"></script>
+<script src="printer.js?v=2.16.0"></script>
+<script src="stock.js?v=2.16.0"></script>
+<script src="batman.js?v=2.16.0"></script>
+<script src="sync.js?v=2.16.0"></script>
+<script src="vendor/qrcode.js?v=2.16.0"></script>
+<script src="receipt.js?v=2.16.0"></script>
+<script src="app.js?v=2.16.0"></script>
 </body>
 </html>

@@ -629,3 +629,17 @@ body.bm-open .bm-fab{display:none;}
 }
 
 .stamp-part{white-space:nowrap}
+
+/* ---------- كود عجلة الحظ ---------- */
+.wheel-code{
+  width:100%;min-width:0;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);
+  border-radius:10px;padding:7px 9px;color:inherit;font-family:inherit;font-size:.82rem;font-weight:800;
+  letter-spacing:.08em;text-align:center;direction:ltr;
+}
+.wheel-code::placeholder{letter-spacing:.06em;opacity:.5;font-weight:700}
+.wheel-code:disabled{opacity:.85}
+.wheel-btn{font-size:.72rem;padding:0 8px;min-width:48px}
+.wheel-btn:disabled{opacity:.6}
+.wheel-line.ok{color:#7fe0a6}
+.wheel-line.err{color:#ff9a9a}
+.wheel-row.applied .wheel-code{border-color:rgba(127,224,166,.5);background:rgba(127,224,166,.10)}
