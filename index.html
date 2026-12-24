@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.16.0">
+<link rel="stylesheet" href="app.css?v=2.17.0">
 </head>
 <body>
 
@@ -137,12 +137,14 @@
         <h1>المنيو</h1>
         <div class="head-actions">
             <button class="btn" id="btnAddProduct" type="button">➕ صنف جديد</button>
+            <button class="btn" id="btnAddCategory" type="button" hidden>➕ قسم جديد</button>
         </div>
     </div>
     <input type="search" id="menuSearch" class="search" placeholder="ابحث عن صنف…" autocomplete="off">
     <div class="menu-tabs" id="menuTabs" role="tablist">
         <button class="menu-tab active" id="menuTabAll" type="button" role="tab" aria-selected="true">الأصناف <span class="count" id="menuTabAllCount">0</span></button>
         <button class="menu-tab" id="menuTabPaused" type="button" role="tab" aria-selected="false">الموقوف <span class="count" id="menuTabPausedCount">0</span></button>
+        <button class="menu-tab" id="menuTabCats" type="button" role="tab" aria-selected="false">الأقسام <span class="count" id="menuTabCatsCount">0</span></button>
     </div>
     <div id="menuList" class="menu-admin-list"></div>
 </section>
@@ -465,6 +467,25 @@
     </div>
 </div>
 
+<!-- ============ مودال القسم ============ -->
+<div class="modal" id="categoryModal" hidden>
+    <div class="modal-card">
+        <h2 id="categoryModalTitle">قسم جديد</h2>
+        <label>الاسم
+            <input type="text" id="catTitle" placeholder="مثال: قهوة ساخنة" maxlength="30">
+        </label>
+        <label>الأيقونة (اختياري)
+            <input type="text" id="catIcon" placeholder="☕" maxlength="4">
+        </label>
+        <div class="modal-actions">
+            <button class="btn danger ghost" id="catDelete" type="button" hidden>🗑️ حذف القسم</button>
+            <button class="btn ghost" id="catCancel" type="button">رجوع</button>
+            <button class="btn" id="catSave" type="button">حفظ</button>
+        </div>
+        <p class="muted">ترتيب الأقسام هنا هو نفس ترتيب التابات في الكاشير. القسم اللي فيه أصناف مش بيتمسح — انقل أصنافه الأول.</p>
+    </div>
+</div>
+
 <!-- ============ تأكيد (حذف صنف / حذف نهائي) ============ -->
 <div class="modal" id="confirmModal" hidden>
     <div class="modal-card">
@@ -569,17 +590,17 @@
 <div id="toast" class="toast" hidden></div>
 <div id="luccaPrintStage" class="lucca-print-stage" aria-hidden="true"></div>
 
-<script src="format.js?v=2.16.0"></script>
-<script src="menu.js?v=2.16.0"></script>
-<script src="db.js?v=2.16.0"></script>
-<script src="auth.js?v=2.16.0"></script>
-<script src="services.js?v=2.16.0"></script>
-<script src="printer.js?v=2.16.0"></script>
-<script src="stock.js?v=2.16.0"></script>
-<script src="batman.js?v=2.16.0"></script>
-<script src="sync.js?v=2.16.0"></script>
-<script src="vendor/qrcode.js?v=2.16.0"></script>
-<script src="receipt.js?v=2.16.0"></script>
-<script src="app.js?v=2.16.0"></script>
+<script src="format.js?v=2.17.0"></script>
+<script src="menu.js?v=2.17.0"></script>
+<script src="db.js?v=2.17.0"></script>
+<script src="auth.js?v=2.17.0"></script>
+<script src="services.js?v=2.17.0"></script>
+<script src="printer.js?v=2.17.0"></script>
+<script src="stock.js?v=2.17.0"></script>
+<script src="batman.js?v=2.17.0"></script>
+<script src="sync.js?v=2.17.0"></script>
+<script src="vendor/qrcode.js?v=2.17.0"></script>
+<script src="receipt.js?v=2.17.0"></script>
+<script src="app.js?v=2.17.0"></script>
 </body>
 </html>

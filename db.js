@@ -1014,6 +1014,48 @@
         });
     }
 
+    /** كتابة مجموعة أصناف مرة واحدة — ترتيب الأصناف جوه القسم. */
+    async function saveProducts(list) {
+        const rows = list || [];
+        return run(['products', 'outbox'], 'readwrite', (s) => {
+            const at = new Date().toISOString();
+            rows.forEach((p) => {
+                s.products.put(p);
+                s.outbox.put({ id: uid('ob'), entity: 'products', entityId: p.id, op: 'upsert', payload: p, at: at, synced: 0 });
+            });
+            return rows.length;
+        });
+    }
+
+    // ---------- الأقسام (إدارة من لوحة المنيو) ----------
+    async function saveCategory(category) {
+        return run(['categories', 'outbox'], 'readwrite', (s) => {
+            s.categories.put(category);
+            s.outbox.put({ id: uid('ob'), entity: 'categories', entityId: category.id, op: 'upsert', payload: category, at: new Date().toISOString(), synced: 0 });
+            return category;
+        });
+    }
+
+    /** كتابة مجموعة أقسام مرة واحدة — الترتيب بيتزامن كتعديل عادي. */
+    async function saveCategories(list) {
+        const rows = list || [];
+        return run(['categories', 'outbox'], 'readwrite', (s) => {
+            const at = new Date().toISOString();
+            rows.forEach((c) => {
+                s.categories.put(c);
+                s.outbox.put({ id: uid('ob'), entity: 'categories', entityId: c.id, op: 'upsert', payload: c, at: at, synced: 0 });
+            });
+            return rows.length;
+        });
+    }
+
+    async function deleteCategory(id) {
+        return run(['categories', 'outbox'], 'readwrite', (s) => {
+            s.categories.delete(id);
+            s.outbox.put({ id: uid('ob'), entity: 'categories', entityId: id, op: 'delete', payload: { id: id }, at: new Date().toISOString(), synced: 0 });
+        });
+    }
+
     /** الأكثر مبيعاً: عدد الوحدات لكل صنف من الأوردرات المدفوعة. */
     async function productSales(limitDays) {
         const db = await openDb();
@@ -1310,7 +1352,7 @@
         });
     }
 
-    const REMOTE_STORES = { orders: 'orders', order_items: 'order_items', payments: 'payments', products: 'products', ingredients: 'ingredients', recipes: 'recipes', expenses: 'expenses', users: 'users', settings: 'settings' };
+    const REMOTE_STORES = { orders: 'orders', order_items: 'order_items', payments: 'payments', products: 'products', categories: 'categories', ingredients: 'ingredients', recipes: 'recipes', expenses: 'expenses', users: 'users', settings: 'settings' };
 
     function paymentBalance(order, rows) {
         const cents = (amount) => Math.round((Number(amount) || 0) * 100);
@@ -1413,7 +1455,7 @@
 
     /** أول مزامنة: بنحوّل كل البيانات الموجودة لطلبات رفع مرة واحدة. */
     async function enqueueAllForMigration() {
-        const stores = ['orders', 'order_items', 'payments', 'products', 'ingredients'];
+        const stores = ['orders', 'order_items', 'payments', 'products', 'categories', 'ingredients'];
         let count = 0;
         for (const name of stores) {
             const rows = await run([name], 'readonly', (s) => reqToPromise(s[name].getAll()));
@@ -1879,8 +1921,12 @@
         saveUser,
         countUsers,
         listCategories,
+        saveCategory,
+        saveCategories,
+        deleteCategory,
         listProducts,
         saveProduct,
+        saveProducts,
         deleteProduct,
         getOrder,
         getOpenOrderForTable,

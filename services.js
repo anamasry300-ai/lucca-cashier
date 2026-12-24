@@ -410,8 +410,93 @@
     };
 
     // ================= المنيو =================
+    /** ترتيب أقسام: بياخد المعرّفات بالترتيب النهائي ويحفظ sort = 0..n-1. */
+    async function applyCategoryOrder(ids) {
+        const cats = await Repo.listCategories();
+        const wanted = (ids || []).map(String);
+        if (wanted.length !== cats.length) fail('ترتيب الأقسام مش كامل');
+        const byId = {};
+        cats.forEach((c) => { byId[c.id] = c; });
+        const at = new Date().toISOString();
+        const ordered = wanted.map((id, i) => {
+            const c = byId[id];
+            if (!c) fail('قسم غير معروف في الترتيب');
+            return Object.assign({}, c, { sort: i, updatedAt: at });
+        });
+        await Repo.saveCategories(ordered);
+        return ordered;
+    }
+
     const MenuService = {
         async categories() { return Repo.listCategories(); },
+
+        /**
+         * إنشاء أو تعديل قسم. التحقق هنا مش في الواجهة:
+         * اسم من ٢ لـ٣٠ حرف، مفيش قسمين بنفس الاسم، والأيقونة اختيارية.
+         */
+        async saveCategory(input) {
+            guardManager();
+            const title = String((input && input.title) || '').trim();
+            if (title.length < 2) fail('اسم القسم قصير جداً');
+            if (title.length > 30) fail('اسم القسم طويل جداً');
+            const icon = String((input && input.icon) || '').trim().slice(0, 4);
+            const cats = await Repo.listCategories();
+            const existing = input && input.id ? cats.find((c) => c.id === input.id) : null;
+            if (input && input.id && !existing) fail('القسم مش موجود');
+            const dup = cats.find((c) => (!existing || c.id !== existing.id) && String(c.title || '').trim() === title);
+            if (dup) fail('فيه قسم بنفس الاسم بالفعل');
+            const maxSort = cats.reduce((m, c) => Math.max(m, Number(c.sort) || 0), -1);
+            const cat = {
+                id: existing ? existing.id : ('c-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)),
+                title: title,
+                icon: icon || (existing && existing.icon) || '•',
+                sort: existing ? (Number(existing.sort) || 0) : maxSort + 1,
+                updatedAt: new Date().toISOString()
+            };
+            const saved = await Repo.saveCategory(cat);
+            await Repo.auditLog('category.save', { id: saved.id, title: saved.title, was: existing ? existing.title : null }, actorInfo());
+            return saved;
+        },
+
+        /** حذف قسم — الأقسام الفاضية بس، عشان مفيش صنف يضيع من غير ما حد ياخد باله. */
+        async removeCategory(id) {
+            guardManager();
+            const cats = await Repo.listCategories();
+            const cat = cats.find((c) => c.id === id);
+            if (!cat) fail('القسم مش موجود');
+            const products = await Repo.listProducts();
+            const inside = products.filter((p) => p.categoryId === id);
+            const live = inside.filter((p) => !p.deletedAt);
+            if (live.length) fail('القسم فيه ' + live.length + ' صنف — انقل الأصناف أو احذفها الأول');
+            if (inside.length) fail('القسم فيه ' + inside.length + ' صنف محذوف لسه مربوط بيه — احذفه نهائي من «الموقوف» الأول');
+            await Repo.deleteCategory(id);
+            await Repo.auditLog('category.delete', { id: id, title: cat.title }, actorInfo());
+            return { id: id, title: cat.title };
+        },
+
+        /** ترتيب الأقسام بالكامل — نفس الترتيب اللي بيظهر في تابات الكاشير. */
+        async reorderCategories(ids) {
+            guardManager();
+            const ordered = await applyCategoryOrder(ids);
+            await Repo.auditLog('category.reorder', { ids: ordered.map((c) => c.id) }, actorInfo());
+            return ordered;
+        },
+
+        /** تحريك قسم لفوق أو لتحت خطوة واحدة (delta سالب = فوق). */
+        async moveCategory(id, delta) {
+            guardManager();
+            const cats = await Repo.listCategories();
+            const at = cats.findIndex((c) => c.id === id);
+            if (at === -1) fail('القسم مش موجود');
+            const to = at + (Number(delta) < 0 ? -1 : 1);
+            if (to < 0 || to >= cats.length) return cats;
+            const ids = cats.map((c) => c.id);
+            const moved = ids.splice(at, 1)[0];
+            ids.splice(to, 0, moved);
+            const ordered = await applyCategoryOrder(ids);
+            await Repo.auditLog('category.move', { id: id, to: to }, actorInfo());
+            return ordered;
+        },
 
         /** الأصناف الظاهرة في البرنامج — المحذوف (اللي لسه في مدة التراجع) مش منها. */
         async products() {
@@ -467,7 +552,12 @@
             const cats = await Repo.listCategories();
             if (!cats.some((c) => c.id === catId)) fail('اختار قسم صحيح');
 
-            const existing = input.id ? (await Repo.listProducts()).find((p) => p.id === input.id) : null;
+            const all = await Repo.listProducts();
+            const existing = input.id ? all.find((p) => p.id === input.id) : null;
+            // الصنف الجديد (أو اللي بيتنقل قسم) بيروح آخر القسم — وبعدين الترتيب بيتظبط بالسهام
+            const siblings = all.filter((p) => p.categoryId === catId && !p.deletedAt && (!existing || p.id !== existing.id));
+            const maxSort = siblings.reduce((m, p) => Math.max(m, Number(p.sort) || 0), -1);
+            const keepSort = existing && existing.categoryId === catId ? existing.sort : maxSort + 1;
             const product = {
                 id: existing ? existing.id : ('p-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)),
                 categoryId: catId,
@@ -476,7 +566,7 @@
                 description: input.description != null ? String(input.description) : (existing ? existing.description : ''),
                 origins: existing ? (existing.origins || []) : [],
                 badge: existing ? (existing.badge || null) : null,
-                sort: existing ? existing.sort : 999,
+                sort: keepSort,
                 active: input.active !== false,
                 updatedAt: new Date().toISOString()
             };
@@ -549,6 +639,31 @@
             await Repo.deleteProduct(id);
             await Repo.auditLog('product.purge', { id: id, name: p.name, price: p.price }, actorInfo());
             return { id: id, name: p.name };
+        },
+
+        /**
+         * ترتيب الصنف جوه قسمه — ده نفس الترتيب اللي الكاشير بيعرضه.
+         * السهام في لوحة المنيو بتنادي الدالة دي، والترتيب بيتحفظ لكل القسم
+         * (0..n-1) عشان الأرقام تفضل نظيفة ومفيش تعادل بين صنفين.
+         */
+        async moveProduct(id, delta) {
+            guardManager();
+            const products = await Repo.listProducts();
+            const p = products.find((x) => x.id === id);
+            if (!p) fail('الصنف غير موجود');
+            const seq = products
+                .filter((x) => !x.deletedAt && x.categoryId === p.categoryId)
+                .sort((a, b) => (Number(a.sort) || 0) - (Number(b.sort) || 0) || String(a.name).localeCompare(String(b.name), 'ar'));
+            const at = seq.findIndex((x) => x.id === id);
+            const to = at + (Number(delta) < 0 ? -1 : 1);
+            if (at === -1 || to < 0 || to >= seq.length) return seq;   // مفيش حركة — أول أو آخر واحد
+            const moved = seq.splice(at, 1)[0];
+            seq.splice(to, 0, moved);
+            const stamp = new Date().toISOString();
+            const rows = seq.map((x, i) => (Number(x.sort) === i ? x : Object.assign({}, x, { sort: i, updatedAt: stamp })));
+            await Repo.saveProducts(rows);
+            await Repo.auditLog('product.reorder', { id: id, categoryId: p.categoryId, to: to }, actorInfo());
+            return rows;
         }
     };
 

@@ -10,7 +10,7 @@
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
     // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
-    const APP_VERSION = '2.16.0';
+    const APP_VERSION = '2.17.0';
 
     const state = {
         tables: [],
@@ -198,6 +198,9 @@
             list = list.filter((p) => S.text.normalize(p.name).indexOf(nq) !== -1 || (p.badge && S.text.normalize(p.badge) === nq));
         }
         else list = list.filter((p) => p.categoryId === state.activeCategory);
+        // ترتيب الصنف جوه القسم هو اللي بيتظبط من لوحة المنيو — نفس الترتيب هنا
+        list = list.slice().sort((a, b) => (Number(a.sort) || 0) - (Number(b.sort) || 0)
+            || String(a.name).localeCompare(String(b.name), 'ar'));
 
         if (!list.length) {
             grid.appendChild(el('p', 'muted', 'مفيش أصناف مطابقة'));
@@ -1117,32 +1120,94 @@
         const selling = products.filter((p) => p.active !== false);
         $('#menuTabAllCount').textContent = F.number(selling.length);
         $('#menuTabPausedCount').textContent = F.number(paused.length);
-        ['all', 'paused'].forEach((tab) => {
-            const btn = $('#menuTab' + (tab === 'all' ? 'All' : 'Paused'));
-            const on = menuTab === tab;
+        $('#menuTabCatsCount').textContent = F.number(cats.length);
+        [['all', 'All'], ['paused', 'Paused'], ['cats', 'Cats']].forEach((pair) => {
+            const btn = $('#menuTab' + pair[1]);
+            if (!btn) return;
+            const on = menuTab === pair[0];
             btn.classList.toggle('active', on);
             btn.setAttribute('aria-selected', on ? 'true' : 'false');
         });
 
+        // زرار الإضافة بيتغير حسب التاب: صنف جديد ولا قسم جديد
+        $('#btnAddProduct').hidden = menuTab === 'cats';
+        $('#btnAddCategory').hidden = menuTab !== 'cats';
+        $('#menuSearch').hidden = menuTab === 'cats';
+
         const list = $('#menuList');
         list.innerHTML = '';
-        const rows = (menuTab === 'paused' ? paused : selling)
-            .filter((p) => !q || p.name.indexOf(q) !== -1)
-            .sort((a, b) => (a.categoryId || '').localeCompare(b.categoryId || '') || (a.sort || 0) - (b.sort || 0));
-
-        if (!rows.length) {
-            list.appendChild(el('p', 'muted', menuTab === 'paused' ? 'مفيش أصناف موقوفة.' : 'مفيش أصناف مطابقة.'));
+        if (menuTab === 'cats') {
+            renderCategoryRows(cats, products, await S.menu.allProducts(), list);
             return;
         }
+        renderProductRows(cats, catById, menuTab === 'paused' ? paused : selling, products, q, list,
+            menuTab === 'paused' ? 'مفيش أصناف موقوفة.' : 'مفيش أصناف مطابقة.');
+    }
+
+    /**
+     * صفوف الأصناف: مجموعة تحت اسم قسمها بترتيب الأقسام اللي المستخدم ظابطه،
+     * وجنب كل صنف سهمين لترتيبه جوه قسمه — نفس الترتيب اللي الكاشير بيعرضه.
+     */
+    function renderProductRows(cats, catById, source, allProducts, q, list, emptyText) {
+        const searching = !!q;
+        // الترتيب الكامل لكل قسم (بما فيه الموقوف) — عشان نعرف مين أول واحد ومين آخر واحد
+        const seqByCat = {};
+        allProducts.forEach((p) => { (seqByCat[p.categoryId] = seqByCat[p.categoryId] || []).push(p); });
+        Object.keys(seqByCat).forEach((k) => {
+            seqByCat[k].sort((a, b) => (Number(a.sort) || 0) - (Number(b.sort) || 0) || String(a.name).localeCompare(String(b.name), 'ar'));
+        });
+
+        const rows = source.filter((p) => !q || S.text.normalize(p.name).indexOf(S.text.normalize(q)) !== -1);
+        const catOrder = {};
+        cats.forEach((c, i) => { catOrder[c.id] = i; });
+        rows.sort((a, b) => {
+            const ca = catOrder[a.categoryId] == null ? 999 : catOrder[a.categoryId];
+            const cb = catOrder[b.categoryId] == null ? 999 : catOrder[b.categoryId];
+            return ca - cb
+                || (Number(a.sort) || 0) - (Number(b.sort) || 0)
+                || String(a.name).localeCompare(String(b.name), 'ar');
+        });
+
+        if (!rows.length) {
+            list.appendChild(el('p', 'muted', emptyText));
+            return;
+        }
+        let lastCat = null;
         rows.forEach((p) => {
+            if (!searching && p.categoryId !== lastCat) {
+                const c = catById[p.categoryId];
+                list.appendChild(el('div', 'menu-group', c ? ((c.icon ? c.icon + ' ' : '') + c.title) : 'بدون قسم'));
+                lastCat = p.categoryId;
+            }
             const row = el('div', 'menu-row' + (p.active === false ? ' off' : ''));
             const info = el('div', 'info');
             info.appendChild(el('div', 'nm', p.name));
             const cat = catById[p.categoryId];
-            info.appendChild(el('div', 'meta', (cat ? cat.icon + ' ' + cat.title : p.categoryId) + (p.active === false ? ' — موقوف' : '')));
+            info.appendChild(el('div', 'meta', (cat ? (cat.icon ? cat.icon + ' ' : '') + cat.title : p.categoryId) + (p.active === false ? ' — موقوف' : '')));
             row.appendChild(info);
             row.appendChild(el('div', 'pr', money(p.price)));
             const acts = el('div', 'acts');
+
+            // ترتيب الصنف جوه قسمه
+            if (!searching) {
+                const seq = seqByCat[p.categoryId] || [];
+                const idx = seq.findIndex((x) => x.id === p.id);
+                const up = el('button', 'btn ghost small', '↑');
+                up.type = 'button';
+                up.title = 'طلّع لفوق';
+                up.setAttribute('aria-label', 'طلّع ' + p.name + ' لفوق');
+                up.disabled = idx <= 0;
+                up.onclick = () => moveProduct(p.id, -1);
+                const down = el('button', 'btn ghost small', '↓');
+                down.type = 'button';
+                down.title = 'نزّل لتحت';
+                down.setAttribute('aria-label', 'نزّل ' + p.name + ' لتحت');
+                down.disabled = idx === -1 || idx >= seq.length - 1;
+                down.onclick = () => moveProduct(p.id, 1);
+                acts.appendChild(up);
+                acts.appendChild(down);
+            }
+
             const edit = el('button', 'btn ghost small', '✏️');
             edit.type = 'button';
             edit.title = 'تعديل';
@@ -1194,6 +1259,130 @@
             row.appendChild(acts);
             list.appendChild(row);
         });
+    }
+
+    /** صفوف الأقسام: الاسم والأيقونة وعدد الأصناف، مع ترتيب وتعديل وحذف. */
+    function renderCategoryRows(cats, products, allProducts, list) {
+        if (!cats.length) {
+            list.appendChild(el('p', 'muted', 'مفيش أقسام — ابدأ بـ«قسم جديد».'));
+            return;
+        }
+        const countBy = {};
+        const ghostBy = {};
+        products.forEach((p) => { countBy[p.categoryId] = (countBy[p.categoryId] || 0) + 1; });
+        allProducts.forEach((p) => { if (p.deletedAt) ghostBy[p.categoryId] = (ghostBy[p.categoryId] || 0) + 1; });
+        cats.forEach((c, i) => {
+            const row = el('div', 'menu-row');
+            const info = el('div', 'info');
+            info.appendChild(el('div', 'nm', (c.icon ? c.icon + ' ' : '') + c.title));
+            const n = countBy[c.id] || 0;
+            const ghosts = ghostBy[c.id] || 0;
+            let meta;
+            if (n) meta = F.number(n) + ' صنف — ترتيبه ' + F.number(i + 1) + ' في الكاشير';
+            else if (ghosts) meta = 'فاضي — بس فيه ' + F.number(ghosts) + ' صنف محذوف مربوط بيه (احذفه نهائي من «الموقوف»)';
+            else meta = 'فاضي — ممكن تمسحه';
+            info.appendChild(el('div', 'meta', meta));
+            row.appendChild(info);
+            const acts = el('div', 'acts');
+
+            const up = el('button', 'btn ghost small', '↑');
+            up.type = 'button';
+            up.title = 'طلّع القسم لفوق';
+            up.setAttribute('aria-label', 'طلّع ' + c.title + ' لفوق');
+            up.disabled = i === 0;
+            up.onclick = () => moveCategory(c.id, -1);
+            const down = el('button', 'btn ghost small', '↓');
+            down.type = 'button';
+            down.title = 'نزّل القسم لتحت';
+            down.setAttribute('aria-label', 'نزّل ' + c.title + ' لتحت');
+            down.disabled = i >= cats.length - 1;
+            down.onclick = () => moveCategory(c.id, 1);
+            const edit = el('button', 'btn ghost small', '✏️');
+            edit.type = 'button';
+            edit.title = 'تعديل القسم';
+            edit.onclick = () => openCategoryModal(c);
+            const del = el('button', 'btn danger ghost small', '🗑️');
+            del.type = 'button';
+            del.title = (n || ghosts) ? 'القسم فيه أصناف — انقلها أو احذفها الأول' : 'حذف القسم';
+            del.disabled = (n + ghosts) > 0;
+            del.onclick = () => deleteCategory(c);
+
+            acts.appendChild(up);
+            acts.appendChild(down);
+            acts.appendChild(edit);
+            acts.appendChild(del);
+            row.appendChild(acts);
+            list.appendChild(row);
+        });
+    }
+
+    async function moveCategory(id, delta) {
+        try {
+            await S.menu.moveCategory(id, delta);
+            await reloadMenu();
+            await renderMenuAdmin();
+        } catch (e) { toast(e.message || 'تعذر الترتيب', 'error'); }
+    }
+
+    async function moveProduct(id, delta) {
+        try {
+            await S.menu.moveProduct(id, delta);
+            await reloadMenu();
+            await renderMenuAdmin();
+        } catch (e) { toast(e.message || 'تعذر الترتيب', 'error'); }
+    }
+
+    async function deleteCategory(cat) {
+        if (!cat) return;
+        const ok = await askConfirm('حذف قسم', 'متأكد إنك عايز تحذف «' + cat.title + '»؟ الأقسام اللي فيها أصناف مش بتتمسح.', 'احذف');
+        if (!ok) return;
+        try {
+            await S.menu.removeCategory(cat.id);
+            await reloadMenu();
+            await renderMenuAdmin();
+            toast('تم حذف القسم', 'ok');
+        } catch (e) { toast(e.message || 'تعذر الحذف', 'error'); }
+    }
+
+    let menuEditingCategory = null;
+
+    function openCategoryModal(cat) {
+        menuEditingCategory = cat || null;
+        $('#categoryModalTitle').textContent = cat ? 'تعديل قسم' : 'قسم جديد';
+        $('#catTitle').value = cat ? cat.title : '';
+        $('#catIcon').value = cat ? (cat.icon || '') : '';
+        $('#catDelete').hidden = !cat;
+        $('#categoryModal').hidden = false;
+        $('#catTitle').focus();
+    }
+
+    async function saveCategoryFromModal() {
+        const btn = $('#catSave');
+        btn.disabled = true;
+        try {
+            await S.menu.saveCategory({
+                id: menuEditingCategory ? menuEditingCategory.id : null,
+                title: $('#catTitle').value,
+                icon: $('#catIcon').value
+            });
+            $('#categoryModal').hidden = true;
+            menuEditingCategory = null;
+            await reloadMenu();
+            await renderMenuAdmin();
+            toast('تم حفظ القسم ✓', 'ok');
+        } catch (e) {
+            toast(e.message || 'تعذر الحفظ', 'error');
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    async function deleteCategoryFromModal() {
+        const cat = menuEditingCategory;
+        if (!cat) return;
+        $('#categoryModal').hidden = true;
+        menuEditingCategory = null;
+        await deleteCategory(cat);
     }
 
     /** تأكيد بسيط بنفس شكل باقي المودالات — بيرجّع Promise<boolean>. */
@@ -1972,6 +2161,11 @@
         $('#menuSearch').oninput = () => renderMenuAdmin();
         $('#menuTabAll').onclick = () => { menuTab = 'all'; renderMenuAdmin(); };
         $('#menuTabPaused').onclick = () => { menuTab = 'paused'; renderMenuAdmin(); };
+        $('#menuTabCats').onclick = () => { menuTab = 'cats'; renderMenuAdmin(); };
+        $('#btnAddCategory').onclick = () => openCategoryModal(null);
+        $('#catCancel').onclick = () => { $('#categoryModal').hidden = true; menuEditingCategory = null; };
+        $('#catSave').onclick = saveCategoryFromModal;
+        $('#catDelete').onclick = deleteCategoryFromModal;
         $('#prodCancel').onclick = () => { $('#productModal').hidden = true; menuEditingProduct = null; };
         $('#prodDelete').onclick = deleteProductFromModal;
         $('#undoBtn').onclick = undoDelete;
