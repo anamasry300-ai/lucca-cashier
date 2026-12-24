@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.9.2">
+<link rel="stylesheet" href="app.css?v=2.17.0">
 </head>
 <body>
 
@@ -71,27 +71,43 @@
         <div class="head-actions">
             <button class="btn danger ghost" id="btnVoidOrder" type="button">إلغاء الطلب</button>
         </div>
+        <button class="btn ghost" id="btnOrderReceipt" type="button">🧾 قصاصة الطلب</button>
     </div>
 
     <div class="order-layout">
         <div class="menu-pane">
-            <div id="popularRow" class="popular-row"></div>
-            <input type="search" id="searchBox" class="search" placeholder="ابحث عن صنف…" autocomplete="off">
-            <div id="catTabs" class="cat-tabs"></div>
-            <div id="productsGrid" class="products-grid"></div>
+            <nav id="catTabs" class="cat-rail" aria-label="التصنيفات"></nav>
+            <div class="menu-main">
+                <div id="popularRow" class="popular-row"></div>
+                <input type="search" id="searchBox" class="search" placeholder="ابحث عن صنف…" autocomplete="off">
+                <div id="productsGrid" class="products-grid"></div>
+            </div>
         </div>
 
         <aside class="cart-pane">
             <div class="cart-head">
+                <button class="cart-close" id="btnCartClose" type="button" aria-label="قفل السلة">✕</button>
                 <span id="cartCount">0 صنف</span>
                 <span class="cart-table" id="cartTable"></span>
             </div>
             <div id="cartItems" class="cart-items"></div>
             <div class="cart-totals">
                 <div class="row"><span>المجموع</span><span id="cartSubtotal">0 ج.م</span></div>
-                <div class="row"><span>خصم</span>
-                    <input type="number" id="discountInput" class="discount" min="0" step="1" value="0" inputmode="decimal">
+                <div class="row"><span>خصم الطلب</span>
+                    <span class="discount-field">
+                        <input type="number" id="discountInput" class="discount" min="0" step="0.5" value="0" inputmode="decimal" aria-label="قيمة الخصم">
+                        <button type="button" id="discountUnit" class="discount-unit" aria-label="نوع الخصم">ج.م</button>
+                    </span>
                 </div>
+                <div class="row discount-line" id="discountHint" hidden></div>
+                <div class="row wheel-row" id="wheelRow">
+                    <span>كود عجلة الحظ</span>
+                    <span class="discount-field">
+                        <input type="text" id="wheelCodeInput" class="wheel-code" placeholder="LUCCA-XXXXXX" maxlength="14" autocomplete="off" spellcheck="false" aria-label="كود عجلة الحظ">
+                        <button type="button" id="wheelCodeBtn" class="discount-unit wheel-btn" data-mode="apply">تطبيق</button>
+                    </span>
+                </div>
+                <div class="row discount-line wheel-line" id="wheelHint" hidden></div>
                 <div class="row total"><span>الإجمالي</span><span id="cartTotal">0 ج.م</span></div>
                 <div class="row paid-line" id="cartPaidLine" hidden></div>
             </div>
@@ -106,6 +122,7 @@
         <button class="btn ghost" id="btnReportBack" type="button">← رجوع</button>
         <h1>تقرير اليوم</h1>
         <div class="head-actions">
+            <button class="btn ghost" id="btnPrintReport" type="button">طباعة التقرير</button>
             <button class="btn ghost" id="btnExportCsv" type="button">⬇️ CSV</button>
             <button class="btn ghost" id="btnExportJson" type="button">⬇️ JSON</button>
         </div>
@@ -120,9 +137,15 @@
         <h1>المنيو</h1>
         <div class="head-actions">
             <button class="btn" id="btnAddProduct" type="button">➕ صنف جديد</button>
+            <button class="btn" id="btnAddCategory" type="button" hidden>➕ قسم جديد</button>
         </div>
     </div>
     <input type="search" id="menuSearch" class="search" placeholder="ابحث عن صنف…" autocomplete="off">
+    <div class="menu-tabs" id="menuTabs" role="tablist">
+        <button class="menu-tab active" id="menuTabAll" type="button" role="tab" aria-selected="true">الأصناف <span class="count" id="menuTabAllCount">0</span></button>
+        <button class="menu-tab" id="menuTabPaused" type="button" role="tab" aria-selected="false">الموقوف <span class="count" id="menuTabPausedCount">0</span></button>
+        <button class="menu-tab" id="menuTabCats" type="button" role="tab" aria-selected="false">الأقسام <span class="count" id="menuTabCatsCount">0</span></button>
+    </div>
     <div id="menuList" class="menu-admin-list"></div>
 </section>
 
@@ -213,14 +236,15 @@
         </label>
         <label>الدور
             <select id="newUserRole">
-                <option value="cashier">كاشير — يفتح ويبيع بس</option>
-                <option value="manager">مدير — كل حاجة</option>
+                <option value="cashier">كاشير — يفتح ويبيع ويحصّل</option>
+                <option value="supervisor">مشرف — كاشير + خصم وإلغاء واسترداد وتقرير</option>
+                <option value="manager">مدير — كل حاجة + المستخدمين والإعدادات والمنيو</option>
             </select>
         </label>
         <div class="row-actions">
             <button class="btn" id="btnCreateUser" type="button">➕ إضافة</button>
         </div>
-        <p class="muted">الكود بيتخزن مشفّر — محدش يقدر يقرأه، لا في الشاشة ولا في النسخة الاحتياطية.</p>
+        <p class="muted">الكود بيتخزن مشفّر — محدش يقدر يقرأه، لا في الشاشة ولا في النسخة الاحتياطية. حساب واحد لكل موظف: عدّل الحساب الموجود بدل ما تضيف واحد تاني بنفس الاسم.</p>
     </div>
     <div id="usersList" class="menu-admin-list"></div>
 </section>
@@ -232,6 +256,23 @@
         <h1>الإعدادات</h1>
     </div>
     <div class="settings-body">
+        <div class="card" id="updateCard">
+            <h2>التحديث</h2>
+            <div class="status-grid" id="updateGrid">
+                <div><span>النسخة الحالية</span><strong id="upCurrent">—</strong></div>
+                <div><span>أحدث نسخة</span><strong id="upLatest">—</strong></div>
+                <div><span>حالة المزامنة</span><strong id="upSync">—</strong></div>
+                <div><span>آخر مزامنة</span><strong id="upLast">—</strong></div>
+                <div><span>تغييرات منتظرة</span><strong id="upPending">—</strong></div>
+            </div>
+            <div class="row-actions">
+                <button class="btn" id="btnCheckUpdate" type="button">🔍 تحقق من التحديث</button>
+                <button class="btn ghost" id="btnForceUpdate" type="button">⬆️ تحديث الآن</button>
+                <button class="btn ghost" id="btnCloudRestore" type="button">☁️ استعادة كل البيانات من السحابة</button>
+            </div>
+            <p class="muted" id="upHint">التحديث بينزّل آخر نسخة من البرنامج من غير ما يمسح بياناتك. الاستعادة من السحابة بترجّع الأوردرات والأصناف من الخادم لو الداتا المحلية ضاعت.</p>
+        </div>
+
         <div class="card" id="statusCard">
             <h2>حالة النظام</h2>
             <div class="status-grid" id="statusGrid">
@@ -259,6 +300,7 @@
             <p class="muted">نسخة كاملة من كل البيانات (أوردرات، مدفوعات، منيو، إعدادات).</p>
             <div class="row-actions">
                 <button class="btn" id="btnBackup" type="button">⬇️ تنزيل نسخة الآن</button>
+                <button class="btn ghost" id="btnBackupDaily" type="button">🗂️ تنزيل آخر نسخة تلقائية</button>
                 <button class="btn ghost" id="btnRestore" type="button">⬆️ استعادة من ملف</button>
                 <input type="file" id="restoreFile" accept="application/json,.json" hidden>
             </div>
@@ -277,8 +319,24 @@
                 <button class="btn" id="btnConnectPrinter" type="button">🔌 توصيل الطابعة الحرارية (USB)</button>
                 <button class="btn ghost" id="btnTestPrint" type="button">🧪 طباعة صفحة تجربة</button>
             </div>
+            <details class="receipt-settings"><summary>بيانات تذييل الفاتورة</summary>
+                <label>رقم الهاتف على الفاتورة <input id="receiptPhone" type="tel" maxlength="32" dir="ltr"></label>
+                <label>إنستجرام <input id="receiptInstagram" type="text" maxlength="100" dir="ltr"></label>
+                <label>فيسبوك <input id="receiptFacebook" type="text" maxlength="100" dir="ltr"></label>
+                <button type="button" class="btn" id="btnSaveReceiptProfile">حفظ بيانات الفاتورة</button>
+            </details>
             <p class="muted" id="printerStatus">الطابعة: غير متوصلة</p>
             <p class="muted">الطباعة الحرارية مباشرة على الطابعة (ESC/POS). لو الطابعة مش متوصلة، الفاتورة بتتسجل عادي ويمكن طبعها بعدين من التقرير.</p>
+        </div>
+
+        <div class="card">
+            <h2>يوم العمل</h2>
+            <label>بداية يوم العمل
+                <input type="time" id="businessDayStart" step="900">
+            </label>
+            <p class="muted">الشيفت اللي بيخلص بعد نص الليل بيفضل على نفس اليوم. تقارير اليوم والخصومات وأعلى الأصناف بتتحسب من بداية يوم العمل لبدايتها اللي بعده، والفواتير نفسها بتحتفظ بالوقت الحقيقي.</p>
+            <div class="row-actions"><button class="btn" id="btnSaveBusinessDay" type="button">حفظ</button></div>
+            <p class="muted" id="businessDayInfo"></p>
         </div>
 
         <div class="card">
@@ -321,6 +379,23 @@
 </main>
 
 <!-- ============ مودال الدفع ============ -->
+<div class="modal" id="itemDiscountModal" hidden>
+    <div class="modal-card">
+        <h2>خصم على الصنف</h2>
+        <p class="muted" id="itemDiscountName"></p>
+        <div class="discount-field">
+            <input type="number" id="itemDiscountInput" class="discount" min="0" step="0.5" inputmode="decimal" aria-label="قيمة خصم الصنف">
+            <button type="button" id="itemDiscountUnit" class="discount-unit">ج.م</button>
+        </div>
+        <p class="pay-note" id="itemDiscountHint"></p>
+        <div class="modal-actions">
+            <button class="btn ghost" id="itemDiscountClear" type="button">شيل الخصم</button>
+            <button class="btn ghost" id="itemDiscountCancel" type="button">رجوع</button>
+            <button class="btn pay" id="itemDiscountSave" type="button">تطبيق</button>
+        </div>
+    </div>
+</div>
+
 <div class="modal" id="payModal" hidden>
     <div class="modal-card">
         <h2>الدفع</h2>
@@ -352,10 +427,14 @@
 <!-- ============ مودال الفاتورة ============ -->
 <div class="modal" id="receiptModal" hidden>
     <div class="modal-card receipt-card">
+        <div class="receipt-controls">
+            <label>لغة الفاتورة <select id="receiptLanguage"><option value="ar">العربية</option><option value="en">English</option></select></label>
+            <label>الورق <select id="receiptPaper"><option value="80">٨٠ مم</option><option value="58">٥٨ مم</option><option value="a4">A4 / PDF</option></select></label>
+        </div>
         <div id="receiptPrint" class="receipt"></div>
         <div class="modal-actions">
-            <button class="btn" id="btnThermalPrint" type="button">🖨️ طباعة حرارية</button>
-            <button class="btn ghost" id="btnPrintReceipt" type="button">طباعة من المتصفح</button>
+            <button class="btn" id="btnThermalPrint" type="button">طباعة USB (التصميم الحالي)</button>
+            <button class="btn ghost" id="btnPrintReceipt" type="button">طباعة / حفظ PDF</button>
             <button class="btn ghost" id="btnRefund" type="button" hidden>↩️ استرداد</button>
             <button class="btn" id="btnCloseReceipt" type="button">رجوع للطاولات</button>
         </div>
@@ -380,11 +459,51 @@
             متاح للبيع
         </label>
         <div class="modal-actions">
+            <button class="btn danger ghost" id="prodDelete" type="button" hidden>🗑️ حذف الصنف</button>
             <button class="btn ghost" id="prodCancel" type="button">رجوع</button>
             <button class="btn" id="prodSave" type="button">حفظ</button>
         </div>
         <p class="muted">السعر الجديد بيسري على الأوردرات الجديدة بس — الفواتير القديمة بتحتفظ بسعرها وقت البيع.</p>
     </div>
+</div>
+
+<!-- ============ مودال القسم ============ -->
+<div class="modal" id="categoryModal" hidden>
+    <div class="modal-card">
+        <h2 id="categoryModalTitle">قسم جديد</h2>
+        <label>الاسم
+            <input type="text" id="catTitle" placeholder="مثال: قهوة ساخنة" maxlength="30">
+        </label>
+        <label>الأيقونة (اختياري)
+            <input type="text" id="catIcon" placeholder="☕" maxlength="4">
+        </label>
+        <div class="modal-actions">
+            <button class="btn danger ghost" id="catDelete" type="button" hidden>🗑️ حذف القسم</button>
+            <button class="btn ghost" id="catCancel" type="button">رجوع</button>
+            <button class="btn" id="catSave" type="button">حفظ</button>
+        </div>
+        <p class="muted">ترتيب الأقسام هنا هو نفس ترتيب التابات في الكاشير. القسم اللي فيه أصناف مش بيتمسح — انقل أصنافه الأول.</p>
+    </div>
+</div>
+
+<!-- ============ تأكيد (حذف صنف / حذف نهائي) ============ -->
+<div class="modal" id="confirmModal" hidden>
+    <div class="modal-card">
+        <h2 id="confirmTitle">تأكيد</h2>
+        <p id="confirmText" class="muted"></p>
+        <div class="modal-actions">
+            <button class="btn ghost" id="confirmCancel" type="button">إلغاء</button>
+            <button class="btn danger" id="confirmOk" type="button">تأكيد</button>
+        </div>
+    </div>
+</div>
+
+<!-- ============ شريط التراجع بعد الحذف (١٠ ثواني) ============ -->
+<div class="undo-bar" id="undoBar" role="status" hidden>
+    <span class="undo-text" id="undoText"></span>
+    <span class="undo-count" id="undoCount"></span>
+    <button class="btn" id="undoBtn" type="button">تراجع</button>
+    <button class="undo-close" id="undoClose" type="button" aria-label="إغلاق">✕</button>
 </div>
 
 <!-- ============ شاشة الدخول / أول تشغيل ============ -->
@@ -395,72 +514,93 @@
 
         <div id="authSetup" hidden>
             <h2>أول تشغيل — إنشاء حساب المدير</h2>
-            <p class="muted">الحساب ده بيدير المنيو والأسعار والتقارير والمستخدمين.</p>
+            <p class="muted">حساب مدير واحد بس. هو اللي يضيف الموظفين من الإعدادات.</p>
             <label>اسم الكافيه
                 <input type="text" id="setupRestaurant" placeholder="مثلاً: لوكا كافيه">
             </label>
             <label>اسم المدير
                 <input type="text" id="setupName" placeholder="اسمك">
             </label>
-            <label>كود الدخول (٤–٨ أرقام)
-                <input type="password" id="setupPin" inputmode="numeric" placeholder="••••">
+            <label>اليوزر نيم
+                <input type="text" id="setupUsername" autocapitalize="none" autocomplete="username" placeholder="مثال: ahmed">
             </label>
-            <label>تأكيد الكود
-                <input type="password" id="setupPin2" inputmode="numeric" placeholder="••••">
+            <label>الباسورد (٨ حروف على الأقل، حروف وأرقام)
+                <input type="password" id="setupPassword" autocomplete="new-password" placeholder="••••••••">
+            </label>
+            <label>تأكيد الباسورد
+                <input type="password" id="setupPassword2" autocomplete="new-password" placeholder="••••••••">
             </label>
             <button class="btn pay" id="btnSetup" type="button">إنشاء الحساب وابدأ</button>
-            <button class="btn ghost" id="btnShowJoin" type="button">عندي كود مطعم — انضم لجهاز تاني</button>
         </div>
 
-        <div id="authJoin" hidden>
-            <h2>الانضمام لمطعم موجود</h2>
-            <p class="muted">هات كود المطعم من المدير (زي: AB12-CD34)، وادخل بنفس اسمك وكودك.</p>
-            <label>كود المطعم
-                <input type="text" id="joinCode" placeholder="AB12-CD34" autocomplete="off">
+        <div id="authMigrate" hidden>
+            <h2>حوّل حسابك لباسورد</h2>
+            <p class="muted">حساب المدير بقى بيوزر نيم وباسورد بدل الكود. بياناتك كلها زي ما هي — دي خطوة مرة واحدة بس.</p>
+            <label>اليوزر نيم
+                <input type="text" id="migUsername" autocapitalize="none" autocomplete="username" placeholder="مثال: ahmed">
             </label>
-            <label>اسمك
-                <input type="text" id="joinName" placeholder="اسمك">
+            <label>الباسورد الجديد (٨ حروف على الأقل)
+                <input type="password" id="migPassword" autocomplete="new-password" placeholder="••••••••">
             </label>
-            <label>كود الدخول
-                <input type="password" id="joinPin" inputmode="numeric" placeholder="••••">
+            <label>تأكيد الباسورد
+                <input type="password" id="migPassword2" autocomplete="new-password" placeholder="••••••••">
             </label>
-            <button class="btn pay" id="btnJoin" type="button">انضم وابدأ</button>
-            <button class="btn ghost" id="btnBackSetup" type="button">رجوع</button>
+            <button class="btn pay" id="btnMigrate" type="button">تحويل الحساب وابدأ</button>
+            <p class="muted">هتحتاج الباسورد ده بعد كده في أي جهاز جديد.</p>
         </div>
 
         <div id="authLogin" hidden>
             <h2 id="authLoginTitle">تسجيل الدخول</h2>
-            <label>الاسم
-                <input type="text" id="loginName" autocomplete="username" placeholder="اسمك">
-            </label>
-            <label>الكود
-                <input type="password" id="loginPin" inputmode="numeric" autocomplete="current-password" placeholder="••••">
-            </label>
+            <div class="cat-tabs" id="loginTabs" style="margin-bottom:10px">
+                <button class="cat-tab active" id="tabEmployee" type="button">👤 موظف</button>
+                <button class="cat-tab" id="tabManager" type="button">🔑 مدير</button>
+            </div>
+            <div id="loginEmployeeBox">
+                <label>الاسم
+                    <input type="text" id="loginName" autocomplete="username" placeholder="اسمك">
+                </label>
+                <label>الكود (٤–٨ أرقام)
+                    <input type="password" id="loginPin" inputmode="numeric" autocomplete="current-password" placeholder="••••">
+                </label>
+            </div>
+            <div id="loginManagerBox" hidden>
+                <label>اليوزر نيم
+                    <input type="text" id="loginUsername" autocapitalize="none" autocomplete="username" placeholder="مثال: ahmed">
+                </label>
+                <label>الباسورد
+                    <input type="password" id="loginPassword" autocomplete="current-password" placeholder="••••••••">
+                </label>
+            </div>
             <button class="btn pay" id="btnLogin" type="button">دخول</button>
+            <button class="btn ghost" id="btnGoSetup" type="button">أول تشغيل؟ إنشاء حساب المدير</button>
             <p class="muted" id="authHint"></p>
         </div>
     </div>
 </div>
 
 <div class="cart-bar" id="cartBar">
-    <div class="info">
+    <button class="info" id="cartBarInfo" type="button" aria-label="فتح السلة والخصم">
         <span class="l1" id="cartBarCount">0 صنف</span>
         <span class="l2" id="cartBarTotal">0 ج.م</span>
-    </div>
+    </button>
     <button class="btn ghost" id="btnCartSheet" type="button">🧾</button>
     <button class="btn pay" id="btnPayBar" type="button">دفع</button>
 </div>
 
 <div id="toast" class="toast" hidden></div>
+<div id="luccaPrintStage" class="lucca-print-stage" aria-hidden="true"></div>
 
-<script src="menu.js?v=2.9.2"></script>
-<script src="db.js?v=2.9.2"></script>
-<script src="auth.js?v=2.9.2"></script>
-<script src="services.js?v=2.9.2"></script>
-<script src="printer.js?v=2.9.2"></script>
-<script src="stock.js?v=2.9.2"></script>
-<script src="batman.js?v=2.9.2"></script>
-<script src="sync.js?v=2.9.2"></script>
-    <script src="app.js?v=2.9.2"></script>
+<script src="format.js?v=2.17.0"></script>
+<script src="menu.js?v=2.17.0"></script>
+<script src="db.js?v=2.17.0"></script>
+<script src="auth.js?v=2.17.0"></script>
+<script src="services.js?v=2.17.0"></script>
+<script src="printer.js?v=2.17.0"></script>
+<script src="stock.js?v=2.17.0"></script>
+<script src="batman.js?v=2.17.0"></script>
+<script src="sync.js?v=2.17.0"></script>
+<script src="vendor/qrcode.js?v=2.17.0"></script>
+<script src="receipt.js?v=2.17.0"></script>
+<script src="app.js?v=2.17.0"></script>
 </body>
 </html>

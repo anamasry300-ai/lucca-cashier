@@ -1,3 +1,11 @@
+/* Local IBM Plex Sans Arabic, OFL-1.1. Arabic and Latin subsets. */
+@font-face{font-family:'Lucca Plex';font-style:normal;font-weight:400;font-display:swap;src:url('fonts/ibm-plex-sans-arabic-arabic-400-normal.woff2') format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+0870-08FF,U+200C-200F,U+FB50-FDFF,U+FE70-FEFF}
+@font-face{font-family:'Lucca Plex';font-style:normal;font-weight:400;font-display:swap;src:url('fonts/ibm-plex-sans-arabic-latin-400-normal.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+2000-200B,U+2010-206F,U+2122,U+2212}
+@font-face{font-family:'Lucca Plex';font-style:normal;font-weight:600;font-display:swap;src:url('fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2') format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+0870-08FF,U+200C-200F,U+FB50-FDFF,U+FE70-FEFF}
+@font-face{font-family:'Lucca Plex';font-style:normal;font-weight:600;font-display:swap;src:url('fonts/ibm-plex-sans-arabic-latin-600-normal.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+2000-200B,U+2010-206F,U+2122,U+2212}
+@font-face{font-family:'Lucca Plex';font-style:normal;font-weight:700;font-display:swap;src:url('fonts/ibm-plex-sans-arabic-arabic-700-normal.woff2') format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+0870-08FF,U+200C-200F,U+FB50-FDFF,U+FE70-FEFF}
+@font-face{font-family:'Lucca Plex';font-style:normal;font-weight:700;font-display:swap;src:url('fonts/ibm-plex-sans-arabic-latin-700-normal.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+2000-200B,U+2010-206F,U+2122,U+2212}
+
 /* ============================================================
    لوكا كاشير — التصميم
    اتجاه بصري: هادي، دافئ، مسافات واسعة، أزرار كبيرة للمس.
@@ -30,9 +38,10 @@
   --shadow-lg:0 18px 40px rgba(15,23,42,.18);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none !important}
 html,body{margin:0;padding:0}
 body{
-  font-family:"Segoe UI","Noto Kufi Arabic",Tahoma,system-ui,sans-serif;
+  font-family:'Lucca Plex','Segoe UI',Tahoma,system-ui,sans-serif;
   background:var(--bg);color:var(--ink);font-size:17px;line-height:1.55;
   padding-bottom:env(safe-area-inset-bottom);
   -webkit-font-smoothing:antialiased;
@@ -125,7 +134,8 @@ main{padding:20px;max-width:1400px;margin:0 auto}
 .order-layout>*{min-width:0}
 @media (max-width:980px){.order-layout{grid-template-columns:1fr}}
 
-.menu-pane{min-width:0;max-width:100%}
+.menu-pane{min-width:0;max-width:100%;display:grid;grid-template-columns:92px minmax(0,1fr);gap:10px;align-items:start}
+.menu-main{min-width:0}
 .popular-row{display:flex;gap:8px;overflow-x:auto;padding:0 0 14px;scrollbar-width:none}
 .popular-row::-webkit-scrollbar{display:none}
 .chip{
@@ -140,14 +150,24 @@ main{padding:20px;max-width:1400px;margin:0 auto}
   width:100%;min-height:var(--tap);border-radius:var(--radius-sm);border:1px solid var(--line);
   padding:0 18px;font-family:inherit;font-size:1rem;background:var(--card);box-shadow:var(--shadow);
 }
-.cat-tabs{display:flex;gap:8px;overflow-x:auto;padding:14px 0;max-width:100%;scrollbar-width:none}
+.cat-tabs{display:flex;gap:8px;overflow-x:auto;padding:6px 0 12px;max-width:100%;scrollbar-width:none}
 .cat-tabs::-webkit-scrollbar{display:none}
-.cat-tab{
-  flex:0 0 auto;min-height:46px;padding:0 18px;border-radius:999px;border:1px solid var(--line);
-  background:var(--card);font-family:inherit;font-size:.95rem;font-weight:700;cursor:pointer;
-  white-space:nowrap;color:var(--ink-2);
+.cat-tabs .cat-tab{flex:0 0 auto;min-height:46px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-family:inherit;font-size:.92rem;font-weight:700;cursor:pointer;white-space:nowrap;color:var(--ink-2);display:inline-flex;flex-direction:row;align-items:center;gap:6px}
+.cat-tabs .cat-tab.active{background:var(--primary);color:#fff;border-color:var(--primary)}
+.cat-rail{
+  display:flex;flex-direction:column;gap:6px;padding:6px 0 6px 2px;max-height:calc(100dvh - 210px);
+  overflow-y:auto;overscroll-behavior:contain;position:sticky;top:64px;scrollbar-width:thin;
 }
-.cat-tab.active{background:var(--primary);color:#fff;border-color:var(--primary)}
+.cat-rail::-webkit-scrollbar{width:4px}
+.cat-rail::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
+.cat-tab{
+  flex:0 0 auto;min-height:58px;padding:6px 4px;border-radius:13px;border:1px solid var(--line);
+  background:var(--card);font-family:inherit;font-size:.74rem;font-weight:700;cursor:pointer;
+  line-height:1.2;color:var(--ink-2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  text-align:center;word-break:break-word;
+}
+.cat-tab .cat-icon{font-size:1.15rem;line-height:1}
+.cat-tab.active{background:var(--primary);color:#fff;border-color:var(--primary);box-shadow:var(--shadow)}
 
 .products-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:12px}
 .product{
@@ -173,6 +193,7 @@ main{padding:20px;max-width:1400px;margin:0 auto}
   border:1px solid var(--line);position:sticky;top:84px;box-shadow:var(--shadow);
 }
 @media (max-width:980px){.cart-pane{position:static}}
+.cart-close{position:absolute;top:10px;left:10px;min-height:38px;min-width:38px;border-radius:11px;border:1px solid var(--line);background:var(--card);font-family:inherit;font-size:1rem;font-weight:700;cursor:pointer;color:var(--ink)}
 .cart-head{display:flex;justify-content:space-between;align-items:center;font-weight:800;margin-bottom:12px}
 .cart-head .n{color:var(--muted);font-size:.85rem;font-weight:600}
 .cart-items{display:flex;flex-direction:column;gap:10px;max-height:42vh;overflow:auto}
@@ -193,6 +214,12 @@ main{padding:20px;max-width:1400px;margin:0 auto}
 .cart-totals .row{display:flex;justify-content:space-between;align-items:center;padding:5px 0}
 .cart-totals .row.total{font-size:1.3rem;font-weight:800;padding-top:10px;color:var(--ink)}
 .discount{width:96px;min-height:42px;border-radius:11px;border:1px solid var(--line);padding:0 10px;font-family:inherit;font-size:1rem;text-align:center}
+.discount-field{display:flex;gap:6px;align-items:center}
+.discount-unit{min-height:42px;min-width:54px;border-radius:11px;border:1px solid var(--line);background:var(--card);font-family:inherit;font-weight:700;font-size:.95rem;cursor:pointer;color:var(--ink)}
+.discount-unit.percent{background:var(--primary);border-color:var(--primary);color:#fff}
+.cart-totals .discount-line{font-size:.82rem;color:var(--muted);justify-content:flex-start;gap:6px;padding-top:2px}
+.item-discount{margin-top:5px;border:1px dashed var(--line);background:transparent;border-radius:9px;padding:4px 10px;font-family:inherit;font-size:.8rem;font-weight:700;color:var(--muted);cursor:pointer}
+.item-discount:hover,.item-discount:active{border-color:var(--primary);color:var(--primary)}
 .cart-pane .btn.pay{width:100%;margin-top:14px;min-height:66px;font-size:1.15rem;border-radius:16px}
 .cart-bar .btn.pay{width:auto;margin:0}
 
@@ -208,7 +235,7 @@ main{padding:20px;max-width:1400px;margin:0 auto}
   .cart-pane{display:none}
   .cart-pane.mobile-open{display:block;position:fixed;inset:auto 0 0 0;z-index:45;border-radius:22px 22px 0 0;max-height:78vh;overflow:auto}
 }
-.cart-bar .info{flex:1 1 0%;min-width:0;display:block;white-space:nowrap}
+.cart-bar .info{flex:1 1 0%;min-width:0;display:block;white-space:nowrap;background:transparent;border:0;font-family:inherit;color:inherit;text-align:right;padding:0;cursor:pointer}
 .cart-bar .info .l1{font-size:.78rem;opacity:.8;margin-left:8px}
 .cart-bar .info .l2{font-size:1.15rem;font-weight:800;display:inline}
 .cart-bar .btn{min-height:52px}
@@ -225,17 +252,16 @@ main{padding:20px;max-width:1400px;margin:0 auto}
 .cash-row label{display:flex;flex-direction:column;gap:8px;font-weight:700}
 .cash-row input{min-height:60px;border-radius:14px;border:1px solid var(--line);padding:0 16px;font-size:1.25rem;font-family:inherit}
 .change{margin-top:10px;font-weight:800;color:var(--primary);font-size:1.05rem}
+.modal-card label{display:flex;flex-direction:column;gap:8px;font-weight:700;margin-top:12px;min-width:0}
+.modal-card label input,.modal-card label select{width:100%;min-width:0}
+.modal-card input,.modal-card select{max-width:100%}
 .modal-actions{display:flex;gap:10px;margin-top:20px;flex-wrap:wrap}
+.modal .btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+.modal .btn.danger.ghost{background:#fff;color:var(--danger);border:1px solid #f0cfc9;font-weight:800}
 .modal-actions .btn{flex:1;min-width:130px}
 
 /* ================= الفاتورة ================= */
-.receipt{background:#fff;font-family:"Courier New",monospace;direction:rtl;padding:12px;color:#000}
-.receipt h3{margin:0;text-align:center;letter-spacing:2px}
-.receipt .center{text-align:center}
-.receipt table{width:100%;border-collapse:collapse;font-size:.92rem;margin:10px 0}
-.receipt td{padding:4px 0}
-.receipt .totals{border-top:1px dashed #000;padding-top:8px;font-weight:700}
-.receipt .small{font-size:.8rem;color:#333}
+.receipt{background:#fff;color:#000}
 
 /* ================= التقرير ================= */
 .report-body{display:grid;gap:16px}
@@ -260,7 +286,36 @@ main{padding:20px;max-width:1400px;margin:0 auto}
 .menu-row .meta{color:var(--muted);font-size:.83rem}
 .menu-row .pr{font-weight:800;color:var(--ink);white-space:nowrap}
 .menu-row.off{opacity:.55}
-.menu-row .acts{display:flex;gap:8px}
+.menu-row .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;flex:0 0 auto}
+/* شاشة الجرد */
+.count-list{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.count-row{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;flex-wrap:wrap}
+.count-info{flex:1 1 140px;min-width:0}
+.count-name{font-weight:700}
+.count-expected{color:var(--muted);font-size:.82rem}
+.count-input{width:104px;min-height:44px;border-radius:10px;border:1px solid var(--line);padding:0 10px;font-family:inherit;font-size:1rem;text-align:center}
+.count-diff{min-width:74px;text-align:center;font-weight:700;font-size:.9rem;color:var(--muted)}
+.count-diff.up{color:var(--primary)}
+.count-diff.down{color:var(--danger,#dc2626)}
+.count-diff.zero{color:var(--muted)}
+.count-note{width:100%;min-height:46px;border-radius:12px;border:1px solid var(--line);padding:0 12px;font-family:inherit;font-size:.95rem;margin-top:12px}
+.menu-row .acts .btn{white-space:nowrap;min-height:40px;padding:0 12px;font-size:.82rem}
+@media (max-width:640px){.menu-row{flex-wrap:wrap}.menu-row .acts{width:100%;justify-content:flex-start}.menu-row .info{flex:1 1 100%}}
+/* تابات اللوحة: الأصناف / الموقوف */
+.menu-group{margin:14px 0 -2px;font-size:.85rem;font-weight:800;color:var(--muted)}
+.menu-row .acts .btn:disabled{opacity:.35;cursor:default}
+.menu-tabs{display:flex;gap:8px;margin:14px 0 4px;flex-wrap:wrap}
+.menu-tab{flex:0 0 auto;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:10px 16px;min-height:44px;font-family:inherit;font-size:.9rem;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.menu-tab .count{display:inline-block;background:rgba(29,78,216,.12);color:var(--primary);border-radius:999px;padding:1px 9px;font-size:.78rem;font-weight:800}
+.menu-tab.active{background:var(--primary);color:#fff;border-color:var(--primary)}
+.menu-tab.active .count{background:rgba(255,255,255,.24);color:#fff}
+/* شريط التراجع بعد الحذف */
+.undo-bar{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:1200;display:flex;align-items:center;gap:10px;background:#0F172A;color:#fff;border-radius:16px;padding:10px 12px;box-shadow:0 12px 32px rgba(0,0,0,.38);font-weight:700;max-width:720px;margin:0 auto}
+.undo-bar[hidden]{display:none}
+.undo-bar .undo-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.undo-bar .undo-count{color:#93c5fd;font-size:.8rem;font-weight:800;white-space:nowrap}
+.undo-bar .btn{min-height:40px;background:var(--primary);color:#fff;white-space:nowrap}
+.undo-bar .undo-close{background:transparent;border:0;color:#fff;font-size:1.05rem;padding:6px 8px;cursor:pointer;font-family:inherit}
 
 /* ================= شاشة الدخول ================= */
 .auth-screen{position:fixed;inset:0;background:var(--brand);display:flex;align-items:center;justify-content:center;padding:20px;z-index:200}
@@ -313,7 +368,17 @@ main{padding:20px;max-width:1400px;margin:0 auto}
   .tables-grid{grid-template-columns:repeat(2,1fr);gap:12px}
   .table-card{min-height:128px;padding:14px}
   .table-card .num{font-size:2rem}
-  .products-grid{grid-template-columns:repeat(2,1fr);gap:10px}
+  .products-grid{grid-template-columns:repeat(auto-fill,minmax(82px,1fr));gap:7px}
+  .product{padding:8px 7px;min-height:70px;gap:1px;font-size:.85rem;border-radius:11px}
+  .product .pname{font-size:.78rem;line-height:1.2;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .product .pprice{font-size:.88rem}
+  .product .pbadge{font-size:.62rem}
+  #searchBox{min-height:44px;font-size:.9rem}
+  .section-head{padding-bottom:8px}
+  .section-head h1{font-size:1.15rem}
+  .menu-pane{grid-template-columns:76px minmax(0,1fr);gap:8px}
+  .cat-tab{min-height:52px;font-size:.68rem;border-radius:11px}
+  .cat-tab .cat-icon{font-size:1.05rem}
 
   /* شريط السلة السفلي */
   .cart-bar{gap:10px;padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
@@ -325,14 +390,6 @@ main{padding:20px;max-width:1400px;margin:0 auto}
   body.order-open{padding-bottom:104px}
 }
 
-@media print{
-  body *{visibility:hidden}
-  #receiptModal,#receiptModal *{visibility:visible}
-  #receiptModal{position:absolute;inset:0;background:#fff;padding:0}
-  #receiptModal .modal-card{box-shadow:none;max-height:none;width:auto;padding:0}
-  #receiptModal .modal-actions{display:none}
-  @page{margin:4mm}
-}
 
 /* قائمة المدير: مضغوطة على الموبايل */
 .nav-manager{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -503,3 +560,88 @@ body.bm-open .bm-fab{display:none;}
 @media (max-width:640px){
   .recipe-line{grid-template-columns:1fr 1fr;gap:6px;}
 }
+
+/* LUCCA receipt | shared markup for preview, thermal browser print and A4. */
+.receipt-controls{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+.receipt-controls label{display:flex;align-items:center;gap:6px;font-size:.8rem}
+.receipt-controls select{min-height:40px;padding:4px 7px}
+.receipt-settings{margin-block:12px}
+.receipt-settings label{margin-block:8px}
+.r-paper{width:100%;max-width:72mm;margin-inline:auto;color:#000;background:#fff;font:400 11pt/1.35 'Lucca Plex',Tahoma,Arial,sans-serif;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.r-head{text-align:center;padding-bottom:2.5mm;border-bottom:1px solid #000;break-inside:avoid}
+.r-brand{display:block;width:41mm;height:9mm;margin:0 auto 1mm;fill:#000}
+.r-specialty{font-size:7pt;letter-spacing:1.6px;font-weight:600}
+.r-tagline{font-size:7.5pt;margin:0.7mm 0 1.3mm}
+.r-contact{font-size:9.5pt;line-height:1.4}
+.r-demo{margin-top:2mm;text-align:center;border:1px dotted #000;font-size:7.5pt;padding:.6mm}
+.r-identity{display:flex;justify-content:space-between;gap:5px;align-items:center;border-bottom:1px solid #000;padding:2.5mm 0;font-weight:600;font-size:11pt}
+.r-identity bdi{font-size:10pt;font-weight:700;white-space:nowrap}
+.r-meta{padding:2mm 0 2.8mm;break-inside:avoid}
+.r-row{display:flex;align-items:baseline;justify-content:space-between;gap:1.8mm;margin-block:.95mm}
+.r-row > span{font-size:9.5pt;color:#282828}
+.r-row > bdi{font-size:11pt;font-weight:600}
+.r-row bdi{text-align:end}
+.r-items{width:100%;table-layout:fixed;border-collapse:collapse;font-size:10.5pt;line-height:1.35}
+.r-items th,.r-items td{padding:1.55mm .55mm;vertical-align:top;text-align:start}
+.r-calc{display:inline-flex;align-items:center;gap:.7mm;white-space:nowrap}
+.r-items th{font-size:9pt;border-block:1px solid #000;font-weight:600}
+.r-items td{border-bottom:0.5pt solid #777}
+/* الطباعة الحرارية: كل النص بولد عشان يبان على الورق الحراري */
+.lucca-print-stage .r-paper,.lucca-print-stage .r-paper *{font-weight:700}
+.lucca-print-stage .r-paper .r-grand>span,.lucca-print-stage .r-paper .r-grand>bdi{font-weight:800}
+.r-items{table-layout:fixed}
+.r-items td,.r-items th{font-variant-numeric:tabular-nums;vertical-align:top}
+.r-items td:nth-child(2),.r-items td:nth-child(3),.r-items th:nth-child(2),.r-items th:nth-child(3){white-space:nowrap}
+.r-calc{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
+.r-item-disc{font-size:8.5pt;color:#444;margin-top:.4mm}
+.r-items :is(th,td):last-child{text-align:end}
+.r-items tr{break-inside:avoid}
+.r-items tbody tr:last-child td{border-bottom:1px solid #000}
+.r-totals{padding-top:1.5mm;break-inside:avoid}
+.r-grand{padding:1.2mm 0;border-block:1px solid #000;margin:1.7mm 0}
+.r-grand > span,.r-grand > bdi{font-size:16pt;font-weight:700;color:#000}
+.r-due > bdi{font-weight:700}
+.r-due{font-weight:700}
+.r-scan{display:flex;justify-content:center;align-items:center;gap:2.5mm;padding:2mm 0;border-bottom:0.5pt solid #777;break-inside:avoid;font-size:9pt}
+.r-qr{flex:0 0 25mm;height:25mm;width:25mm;display:block}
+.r-foot{text-align:center;font-size:9pt;padding:1.9mm 0 .2mm;break-inside:avoid}
+.r-foot strong{display:block;font-size:9pt;margin-bottom:.6mm}
+.lucca-print-stage{display:none}
+.lucca-printing .lucca-print-stage{display:block;position:absolute;inset-inline-start:-20000px;inset-block-start:0;width:80mm;box-sizing:border-box}
+.lucca-printing .lucca-print-stage[data-paper="58"]{width:58mm}
+.lucca-print-stage[data-paper="58"] .r-paper{max-width:50mm;font-size:8pt}
+.lucca-print-stage[data-paper="58"] .r-items{font-size:8pt}
+.lucca-print-stage[data-paper="58"] .r-row > span,.lucca-print-stage[data-paper="58"] .r-items th{font-size:8pt}
+.lucca-print-stage[data-paper="58"] .r-row > bdi,.lucca-print-stage[data-paper="58"] .r-identity,.lucca-print-stage[data-paper="58"] .r-identity bdi{font-size:8.5pt}
+.lucca-print-stage[data-paper="58"] .r-grand > span,.lucca-print-stage[data-paper="58"] .r-grand > bdi{font-size:12pt}
+.lucca-print-stage[data-paper="58"] .r-qr{flex-basis:24mm;width:24mm;height:24mm}
+.lucca-printing .lucca-print-stage[data-paper="a4"]{width:190mm}
+.lucca-print-stage[data-paper="a4"] .r-paper{max-width:110mm}
+@media print{
+  html,body{background:#fff!important;color:#000!important;margin:0!important;padding:0!important;min-height:0!important;height:auto!important}
+  body.lucca-printing > :not(#luccaPrintStage){display:none!important}
+  body.lucca-printing #luccaPrintStage{position:static!important;margin:0 auto;width:100%!important}
+  .r-paper{print-color-adjust:economy}
+  .r-report{font:400 10pt/1.45 'Lucca Plex',Tahoma,Arial,sans-serif;color:#000}
+  .r-report h1{font-size:17pt;margin:0 0 4mm}
+  .r-report .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .r-report :is(.kpi,.list-card,.conflict-bar,.list-row){color:#000!important;background:#fff!important;border-color:#555!important;box-shadow:none!important}
+  .r-report :is(.kpi,.list-row,.conflict-bar){break-inside:avoid}
+  .r-report .list-card h2{break-after:avoid}
+}
+
+.stamp-part{white-space:nowrap}
+
+/* ---------- كود عجلة الحظ ---------- */
+.wheel-code{
+  width:100%;min-width:0;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);
+  border-radius:10px;padding:7px 9px;color:inherit;font-family:inherit;font-size:.82rem;font-weight:800;
+  letter-spacing:.08em;text-align:center;direction:ltr;
+}
+.wheel-code::placeholder{letter-spacing:.06em;opacity:.5;font-weight:700}
+.wheel-code:disabled{opacity:.85}
+.wheel-btn{font-size:.72rem;padding:0 8px;min-width:48px}
+.wheel-btn:disabled{opacity:.6}
+.wheel-line.ok{color:#7fe0a6}
+.wheel-line.err{color:#ff9a9a}
+.wheel-row.applied .wheel-code{border-color:rgba(127,224,166,.5);background:rgba(127,224,166,.10)}
