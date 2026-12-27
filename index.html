@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.15.0">
+<link rel="stylesheet" href="app.css?v=2.16.0">
 </head>
 <body>
 
@@ -102,6 +102,18 @@
                 <div class="row discount-line" id="discountHint" hidden></div>
                 <div class="row total"><span>الإجمالي</span><span id="cartTotal">0 ج.م</span></div>
                 <div class="row paid-line" id="cartPaidLine" hidden></div>
+            </div>
+            <div class="loyalty-box" id="loyaltyBox">
+                <div class="loyalty-head">
+                    <span>🎁 ولاء لوكا</span>
+                    <strong id="loyaltyState">—</strong>
+                </div>
+                <input type="tel" id="loyaltyPhone" inputmode="numeric" maxlength="15" dir="ltr" placeholder="رقم موبايل العميل (اختياري)">
+                <div id="loyaltyFree" class="loyalty-free" hidden>
+                    <p>العميل استحق <strong>طلب مجاني</strong> — اختار الصنف اللي يتحسب مجانًا:</p>
+                    <select id="loyaltyFreeItem"></select>
+                    <button type="button" class="btn small" id="btnLoyaltyApply">🎁 طبّق المجاني</button>
+                </div>
             </div>
             <button class="btn pay" id="btnPay" type="button">💰 دفع</button>
         </aside>
@@ -561,17 +573,17 @@
 <div id="toast" class="toast" hidden></div>
 <div id="luccaPrintStage" class="lucca-print-stage" aria-hidden="true"></div>
 
-<script src="format.js?v=2.15.0"></script>
-<script src="menu.js?v=2.15.0"></script>
-<script src="db.js?v=2.15.0"></script>
-<script src="auth.js?v=2.15.0"></script>
-<script src="services.js?v=2.15.0"></script>
-<script src="printer.js?v=2.15.0"></script>
-<script src="stock.js?v=2.15.0"></script>
-<script src="batman.js?v=2.15.0"></script>
-<script src="sync.js?v=2.15.0"></script>
-<script src="vendor/qrcode.js?v=2.15.0"></script>
-<script src="receipt.js?v=2.15.0"></script>
-<script src="app.js?v=2.15.0"></script>
+<script src="format.js?v=2.16.0"></script>
+<script src="menu.js?v=2.16.0"></script>
+<script src="db.js?v=2.16.0"></script>
+<script src="auth.js?v=2.16.0"></script>
+<script src="services.js?v=2.16.0"></script>
+<script src="printer.js?v=2.16.0"></script>
+<script src="stock.js?v=2.16.0"></script>
+<script src="batman.js?v=2.16.0"></script>
+<script src="sync.js?v=2.16.0"></script>
+<script src="vendor/qrcode.js?v=2.16.0"></script>
+<script src="receipt.js?v=2.16.0"></script>
+<script src="app.js?v=2.16.0"></script>
 </body>
 </html>

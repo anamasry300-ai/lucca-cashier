@@ -1022,6 +1022,99 @@
     // ================= التقارير =================
 
 
+
+    // ================= برنامج الولاء (كل ٦ طلبات = واحد مجاني) =================
+    // العميل بيتعرّف برقم الموبايل، وكل طلب مدفوع بيضيف ختم، والطلب السادس مجاني.
+    // الأختام مربوطة بالطلبات المدفوعة مش بالساعة، فحد الساعة ١ ص مش بيقسّم شيفت.
+    const LOYALTY_TARGET = 6;
+
+    const LoyaltyService = {
+        target: LOYALTY_TARGET,
+
+        /** رقم مصري أو دولي: ٨ لـ١٥ رقم بعد شيل أي رموز. */
+        normalize(phone) {
+            const d = String(phone || '').replace(/[^0-9]/g, '');
+            return (d.length >= 8 && d.length <= 15) ? d : null;
+        },
+
+        async status(phone) {
+            const p = this.normalize(phone);
+            if (!p) return { phone: null, stamps: 0, target: LOYALTY_TARGET, free: false, valid: false };
+            const c = await Repo.getCustomer(p);
+            const stamps = c ? Number(c.stamps || 0) : 0;
+            return {
+                phone: p,
+                name: c ? (c.name || '') : '',
+                stamps: stamps,
+                target: LOYALTY_TARGET,
+                free: stamps >= LOYALTY_TARGET - 1,
+                remaining: Math.max(0, (LOYALTY_TARGET - 1) - stamps),
+                valid: true
+            };
+        },
+
+        /** ربط الرقم بالطلب الحالي (مش بيدي ختم — الختم بعد الدفع). */
+        async link(orderId, phone) {
+            guardLogin();
+            const p = this.normalize(phone);
+            const order = await Repo.getOrder(orderId);
+            if (!order) fail('الطلب غير موجود');
+            order.customerPhone = p || null;
+            order.updatedAt = new Date().toISOString();
+            await Repo.saveOrder(order);
+            return p;
+        },
+
+        /** بعد ما الطلب يتقفل: ختم واحد لكل طلب مدفوع (مرة واحدة بس). */
+        async onSettled(orderId) {
+            try {
+                const order = await Repo.getOrder(orderId);
+                if (!order || !order.customerPhone || order.loyaltyStampedAt) return null;
+                if (order.status !== 'settled') return null;
+                const p = this.normalize(order.customerPhone);
+                if (!p) return null;
+                const c = (await Repo.getCustomer(p)) || { id: p, stamps: 0, totalOrders: 0, createdAt: new Date().toISOString() };
+                const now = new Date().toISOString();
+                c.stamps = Number(c.stamps || 0) + 1;
+                c.totalOrders = Number(c.totalOrders || 0) + 1;
+                c.lastAt = now;
+                c.updatedAt = now;
+                await Repo.saveCustomer(c);
+                order.loyaltyStampedAt = now;
+                await Repo.saveOrder(order);
+                return { stamps: c.stamps, free: c.stamps >= LOYALTY_TARGET - 1 };
+            } catch (e) { return null; }
+        },
+
+        /** استخدم القهوة المجانية: بيصفّر الأختام ويسجلها على الطلب. */
+        async redeem(orderId, itemId) {
+            guardLogin();
+            const order = await Repo.getOrder(orderId);
+            if (!order) fail('الطلب غير موجود');
+            const p = this.normalize(order.customerPhone);
+            if (!p) fail('مفيش رقم عميل على الطلب');
+            const c = await Repo.getCustomer(p);
+            if (!c || Number(c.stamps || 0) < LOYALTY_TARGET - 1) fail('العميل لسه ماستحقش الطلب المجاني');
+            const now = new Date().toISOString();
+            c.stamps = 0;
+            c.freeRedeemed = Number(c.freeRedeemed || 0) + 1;
+            c.lastFreeAt = now;
+            c.updatedAt = now;
+            await Repo.saveCustomer(c);
+            order.freeItemId = itemId || null;
+            order.freeRedeemedAt = now;
+            await Repo.saveOrder(order);
+            return { stamps: 0 };
+        },
+
+        /** كل العملاء (للمدير) — الأحدث الأول. */
+        async list() {
+            guardSupervisor();
+            const rows = await Repo.listCustomers();
+            return rows.sort((a, b) => String(b.lastAt || '').localeCompare(String(a.lastAt || '')));
+        }
+    };
+
     // ================= صيانة =================
     const MaintenanceService = {
         /** تنضيف الأوردرات المفتوحة الفاضية — مرة في اليوم، للمدير بس. */
@@ -1256,6 +1349,7 @@
         purchases: PurchaseService,
         expenses: ExpenseService,
         maintenance: MaintenanceService,
+        loyalty: LoyaltyService,
         suppliers: SupplierService,
         prices: PriceService,
         cost: CostService,

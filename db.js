@@ -13,7 +13,7 @@
     'use strict';
 
     const DB_NAME = 'lucca_cashier';
-    const DB_VERSION = 7;
+    const DB_VERSION = 8;
     let upgradeFrom = 0;   // لو الداتابيز اتحدّثت من إصدار قديم، بناخد نسخة أمان بعد الفتح
 
     const STORE_DEFS = [
@@ -37,7 +37,8 @@
         { name: 'snapshots', keyPath: 'id' },
         { name: 'audit', keyPath: 'id', indexes: [['at', 'at']] },
         { name: 'voice_queue', keyPath: 'id', indexes: [['at', 'at']] },
-        { name: 'expenses', keyPath: 'id', indexes: [['day', 'day'], ['category', 'category']] }
+        { name: 'expenses', keyPath: 'id', indexes: [['day', 'day'], ['category', 'category']] },
+        { name: 'customers', keyPath: 'id' }
     ];
 
     let dbPromise = null;
@@ -259,6 +260,18 @@
     }
 
     // ---------- الأوردرات ----------
+
+    /** حفظ تعديل على أوردر موجود + تسجيله للمزامنة. */
+    async function saveOrder(order) {
+        if (!order || !order.id) throw new Error('طلب غير صالح');
+        return run(['orders', 'outbox'], 'readwrite', (s) => {
+            order.updatedAt = order.updatedAt || new Date().toISOString();
+            s.orders.put(order);
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: order.id, op: 'upsert', payload: order, at: order.updatedAt, synced: 0 });
+            return order;
+        });
+    }
+
     async function getOrder(orderId) {
         const db = await openDb();
         const tx = db.transaction(['orders', 'order_items'], 'readonly');
@@ -1050,6 +1063,22 @@
      * fromDay/toDay بصيغة YYYY-MM-DD. كل الأرقام اللي باتمان بيقولها بتيجي من هنا.
      */
 
+
+    // ---------- عملاء الولاء (الرقم هو المعرّف) ----------
+    async function getCustomer(phone) {
+        const rows = await run(['customers'], 'readonly', (s) => reqToPromise(s.customers.get(String(phone))));
+        return rows || null;
+    }
+    async function listCustomers() {
+        return run(['customers'], 'readonly', (s) => reqToPromise(s.customers.getAll()));
+    }
+    async function saveCustomer(row) {
+        return run(['customers', 'outbox'], 'readwrite', (s) => {
+            s.customers.put(row);
+            s.outbox.put({ id: uid('ob'), entity: 'customers', entityId: row.id, op: 'upsert', payload: row, at: row.updatedAt || new Date().toISOString(), synced: 0 });
+            return row;
+        });
+    }
     // ---------- المصروفات (كهرباء/إيجار/مرتبات…) ----------
     async function saveExpense(row) {
         return run(['expenses', 'outbox'], 'readwrite', (s) => {
@@ -1252,7 +1281,7 @@
         });
     }
 
-    const REMOTE_STORES = { orders: 'orders', order_items: 'order_items', payments: 'payments', products: 'products', ingredients: 'ingredients', recipes: 'recipes', expenses: 'expenses', users: 'users', settings: 'settings' };
+    const REMOTE_STORES = { orders: 'orders', order_items: 'order_items', payments: 'payments', products: 'products', ingredients: 'ingredients', recipes: 'recipes', expenses: 'expenses', customers: 'customers', users: 'users', settings: 'settings' };
 
     function paymentBalance(order, rows) {
         const cents = (amount) => Math.round((Number(amount) || 0) * 100);
@@ -1825,6 +1854,7 @@
         saveProduct,
         deleteProduct,
         getOrder,
+        saveOrder,
         getOpenOrderForTable,
         openOrder,
         addItem,
@@ -1851,6 +1881,9 @@
         dayReport,
         rangeReport,
         saveExpense,
+        getCustomer,
+        listCustomers,
+        saveCustomer,
         listExpenses,
         deleteExpense,
         listPurchasesRange,

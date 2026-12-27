@@ -10,7 +10,7 @@
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
     // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
-    const APP_VERSION = '2.15.0';
+    const APP_VERSION = '2.16.0';
 
     const state = {
         tables: [],
@@ -151,6 +151,7 @@
         if (order.status !== 'open') { toast('الطلب مش مفتوح للتحصيل', 'error'); await renderTables(); return; }
         state.order = order;
         state.activeCategory = state.activeCategory || (state.categories[0] && state.categories[0].id);
+        setTimeout(() => { renderLoyalty(); }, 0);
         $('#orderTitle').textContent = order.tableId != null ? ('طاولة ' + order.tableId) : (order.type === 'delivery' ? 'دليفري' : 'تيك أواي');
         $('#cartTable').textContent = order.orderNumber;
         state.discountDirty = false;
@@ -305,6 +306,62 @@
     }
 
     // ================== السلة ==================
+
+    // ================= برنامج الولاء في شاشة الطلب =================
+    async function renderLoyalty() {
+        const box = $('#loyaltyBox');
+        if (!box || !state.order) return;
+        const phoneInput = $('#loyaltyPhone');
+        const stateEl = $('#loyaltyState');
+        const freeBox = $('#loyaltyFree');
+        const order = state.order;
+        if (document.activeElement !== phoneInput) phoneInput.value = order.customerPhone || '';
+        if (!order.customerPhone) {
+            stateEl.textContent = 'مفيش رقم';
+            freeBox.hidden = true;
+            return;
+        }
+        const st = await S.loyalty.status(order.customerPhone);
+        if (!st.valid) { stateEl.textContent = 'رقم غلط'; freeBox.hidden = true; return; }
+        stateEl.textContent = st.stamps + '/' + (st.target - 1) + ' ختم';
+        if (st.free && !order.freeRedeemedAt) {
+            freeBox.hidden = false;
+            const sel = $('#loyaltyFreeItem');
+            const items = order.items || [];
+            sel.innerHTML = '';
+            (items || []).forEach((it) => {
+                const o = document.createElement('option');
+                o.value = it.id;
+                o.dataset.price = it.price;
+                o.dataset.name = it.name;
+                o.textContent = it.name + ' — ' + money(it.price);
+                sel.appendChild(o);
+            });
+        } else {
+            freeBox.hidden = true;
+        }
+    }
+
+    async function applyLoyaltyFree() {
+        try {
+            if (!state.order) return;
+            const sel = $('#loyaltyFreeItem');
+            const opt = sel && sel.selectedOptions && sel.selectedOptions[0];
+            if (!opt) { toast('اختار الصنف المجاني', 'error'); return; }
+            const price = Number(opt.dataset.price || 0);
+            await S.loyalty.redeem(state.order.id, opt.value);
+            const di = $('#discountInput');
+            if (di) {
+                di.value = String(price);
+                di.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            state.order = await DB.getOrder(state.order.id);
+            toast('اتحسب "' + opt.dataset.name + '" مجانًا 🎁', 'ok');
+            renderCart();
+            await renderLoyalty();
+        } catch (e) { toast(e.message || 'تعذر تطبيق المجاني', 'error'); }
+    }
+
     function renderCart() {
         const wrap = $('#cartItems');
         wrap.innerHTML = '';
@@ -576,6 +633,7 @@
             const amount = freeOrder ? 0 : S.num.parse($('#payAmount').value || 0);
             const received = (method === 'cash' && !freeOrder) ? S.num.parse($('#cashReceived').value || amount) : null;
             const result = await S.order.pay(orderId, method, amount, received);
+            if (result.settled) { try { await S.loyalty.onSettled(orderId); } catch (e) { /* مش حرج */ } }
             if (!result.settled) {
                 // دفعة جزئية: إيصال بالمدفوع والمتبقي، والطلب بيفضل مفتوح
                 $('#payModal').hidden = true;
@@ -1737,6 +1795,19 @@
 
         $('#searchBox').oninput = (e) => { state.search = e.target.value; renderProducts(); };
         $('#btnPay').onclick = openPay;
+        const lp = $('#loyaltyPhone');
+        if (lp) lp.onchange = async () => {
+            try {
+                if (!state.order) return;
+                await S.loyalty.link(state.order.id, lp.value);
+                state.order = await DB.getOrder(state.order.id);
+                await renderLoyalty();
+                const st = await S.loyalty.status(lp.value);
+                if (st.valid) toast(st.free ? 'العميل استحق طلب مجاني 🎁' : ('العميل عليه ' + st.stamps + ' ختم من ' + (st.target - 1)), 'ok');
+            } catch (e) { toast(e.message || 'رقم غير صالح', 'error'); }
+        };
+        const la = $('#btnLoyaltyApply');
+        if (la) la.onclick = applyLoyaltyFree;
         const payBar = $('#btnPayBar');
         if (payBar) payBar.onclick = openPay;
         const cartInfo = $('#cartBarInfo');
