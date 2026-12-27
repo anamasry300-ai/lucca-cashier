@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.16.0">
+<link rel="stylesheet" href="app.css?v=2.17.0">
 </head>
 <body>
 
@@ -120,6 +120,24 @@
     </div>
 </section>
 
+
+<!-- ============ تعديل دفع أوردر مقفول ============ -->
+<div class="modal" id="editPayModal" hidden>
+    <div class="modal-card">
+        <h2 id="editPayTitle">تعديل الدفع</h2>
+        <p class="muted" id="editPayMeta">—</p>
+        <div id="editPayRows" class="edit-pay-rows"></div>
+        <label>سبب التعديل (اختياري)
+            <input type="text" id="editPayReason" placeholder="مثال: العميل دفع فيزا مش كاش">
+        </label>
+        <div class="modal-actions">
+            <button class="btn ghost" id="editPayCancel" type="button">رجوع</button>
+            <button class="btn pay" id="editPaySave" type="button">💾 حفظ التعديل</button>
+        </div>
+        <p class="muted">أي تعديل بيتسجل في تاريخ الطلب باسم اللي عمله والوقت — مفيش أي دفعة بتتمسح.</p>
+    </div>
+</div>
+
 <!-- ============ التقرير ============ -->
 <section id="screen-report" class="screen">
     <div class="section-head">
@@ -204,6 +222,7 @@
             <button class="btn pay-method" data-method="cash" type="button">💵 كاش</button>
             <button class="btn pay-method" data-method="card" type="button">💳 فيزا</button>
             <button class="btn pay-method" data-method="transfer" type="button">🏦 تحويل</button>
+            <button class="btn pay-method" data-method="instapay" type="button">📱 إنستا باي</button>
         </div>
         <div class="modal-actions">
             <button class="btn ghost" id="refundCancel" type="button">رجوع</button>
@@ -411,6 +430,7 @@
             <button class="btn pay-method" data-method="cash" type="button">💵 كاش</button>
             <button class="btn pay-method" data-method="card" type="button">💳 فيزا</button>
             <button class="btn pay-method" data-method="transfer" type="button">🏦 تحويل</button>
+            <button class="btn pay-method" data-method="instapay" type="button">📱 إنستا باي</button>
         </div>
         <div class="cash-row" id="cashRow" hidden>
             <label>المبلغ المستلم
@@ -573,17 +593,17 @@
 <div id="toast" class="toast" hidden></div>
 <div id="luccaPrintStage" class="lucca-print-stage" aria-hidden="true"></div>
 
-<script src="format.js?v=2.16.0"></script>
-<script src="menu.js?v=2.16.0"></script>
-<script src="db.js?v=2.16.0"></script>
-<script src="auth.js?v=2.16.0"></script>
-<script src="services.js?v=2.16.0"></script>
-<script src="printer.js?v=2.16.0"></script>
-<script src="stock.js?v=2.16.0"></script>
-<script src="batman.js?v=2.16.0"></script>
-<script src="sync.js?v=2.16.0"></script>
-<script src="vendor/qrcode.js?v=2.16.0"></script>
-<script src="receipt.js?v=2.16.0"></script>
-<script src="app.js?v=2.16.0"></script>
+<script src="format.js?v=2.17.0"></script>
+<script src="menu.js?v=2.17.0"></script>
+<script src="db.js?v=2.17.0"></script>
+<script src="auth.js?v=2.17.0"></script>
+<script src="services.js?v=2.17.0"></script>
+<script src="printer.js?v=2.17.0"></script>
+<script src="stock.js?v=2.17.0"></script>
+<script src="batman.js?v=2.17.0"></script>
+<script src="sync.js?v=2.17.0"></script>
+<script src="vendor/qrcode.js?v=2.17.0"></script>
+<script src="receipt.js?v=2.17.0"></script>
+<script src="app.js?v=2.17.0"></script>
 </body>
 </html>

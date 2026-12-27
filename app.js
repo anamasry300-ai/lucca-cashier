@@ -10,7 +10,7 @@
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
     // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
-    const APP_VERSION = '2.16.0';
+    const APP_VERSION = '2.17.0';
 
     const state = {
         tables: [],
@@ -912,10 +912,90 @@
     }
 
     // ================== التقرير ==================
+
+    // ================= تعديل دفع أوردر مقفول =================
+    const METHOD_NAMES = { cash: 'كاش', card: 'فيزا', transfer: 'تحويل', instapay: 'إنستا باي' };
+    let editPayOrder = null;
+
+    async function openEditPay(orderId) {
+        try {
+            const order = await S.order.get(orderId);
+            const pays = await S.order.payments(orderId);
+            if (!pays.length) { toast('مفيش دفعات على الطلب ده', 'error'); return; }
+            editPayOrder = order;
+            $('#editPayTitle').textContent = 'تعديل دفع — ' + (order.orderNumber || order.id);
+            $('#editPayMeta').textContent = 'إجمالي ' + money(order.total) + ' · ' + pays.length + ' دفعة';
+            $('#editPayReason').value = '';
+            const box = $('#editPayRows');
+            box.innerHTML = '';
+            pays.forEach((p) => {
+                const row = document.createElement('div');
+                row.className = 'edit-pay-row';
+                const info = document.createElement('div');
+                info.innerHTML = '<div class="amt">' + money(p.amount) + '</div><div class="old">' + (METHOD_NAMES[p.method] || p.method) + '</div>';
+                const sel = document.createElement('select');
+                sel.dataset.paymentId = p.id;
+                sel.dataset.current = p.method;
+                Object.keys(METHOD_NAMES).forEach((m) => {
+                    const o = document.createElement('option');
+                    o.value = m;
+                    o.textContent = METHOD_NAMES[m];
+                    if (m === p.method) o.selected = true;
+                    sel.appendChild(o);
+                });
+                row.appendChild(info);
+                row.appendChild(sel);
+                box.appendChild(row);
+            });
+            $('#editPayModal').hidden = false;
+        } catch (e) { toast(e.message || 'تعذر فتح التعديل', 'error'); }
+    }
+
+    async function saveEditPay() {
+        try {
+            if (!editPayOrder) return;
+            const reason = $('#editPayReason').value || '';
+            const selects = Array.from(document.querySelectorAll('#editPayRows select'));
+            const changes = selects.filter((s2) => s2.value !== s2.dataset.current);
+            if (!changes.length) { toast('مفيش تغيير', 'error'); return; }
+            let done = 0;
+            for (const s2 of changes) {
+                await S.order.changePaymentMethod(s2.dataset.paymentId, s2.value, reason);
+                done += 1;
+            }
+            $('#editPayModal').hidden = true;
+            toast('اتعدّل ' + done + ' دفعة — اتسجل في تاريخ الطلب', 'ok');
+            await renderReport();
+        } catch (e) { toast(e.message || 'تعذر الحفظ', 'error'); }
+    }
+
+    async function renderSettledList(host) {
+        try {
+            const rows = await S.order.settled(15);
+            const card = el('div', 'list-card');
+            card.appendChild(el('h2', null, 'آخر الفواتير المقفولة — تعديل الدفع'));
+            if (!rows.length) card.appendChild(el('p', 'muted', 'مفيش فواتير مقفولة النهاردة.'));
+            rows.forEach((o) => {
+                const row = el('div', 'settled-row');
+                const left = el('div');
+                left.appendChild(el('div', 'strong', o.orderNumber || o.id));
+                left.appendChild(el('div', 'muted', money(o.total) + ' · ' + (o.tableId != null ? ('طاولة ' + o.tableId) : (o.type === 'delivery' ? 'دليفري' : 'تيك أواي'))));
+                row.appendChild(left);
+                const b = el('button', 'btn small ghost', '✏️ تعديل الدفع');
+                b.type = 'button';
+                b.onclick = () => openEditPay(o.id);
+                row.appendChild(b);
+                card.appendChild(row);
+            });
+            host.appendChild(card);
+        } catch (e) { /* المشرف بس */ }
+    }
+
     async function renderReport() {
         const r = await S.report.today();
         const body = $('#reportBody');
         body.innerHTML = '';
+        setTimeout(() => { renderSettledList(body); }, 0);
 
         const kpis = el('div', 'kpis');
         const kpi = (label, value, extra) => {
@@ -929,6 +1009,7 @@
         kpis.appendChild(kpi('كاش', money(r.byMethod.cash || 0)));
         kpis.appendChild(kpi('فيزا', money(r.byMethod.card || 0)));
         kpis.appendChild(kpi('تحويل', money(r.byMethod.transfer || 0)));
+        kpis.appendChild(kpi('إنستا باي', money(r.byMethod.instapay || 0)));
         kpis.appendChild(kpi('الخصومات', money(r.discountTotal || 0), r.grossTotal ? ('قبل الخصم ' + money(r.grossTotal)) : ''));
         kpis.appendChild(kpi('عدد الفواتير', F.number(r.orderCount), F.number(r.paymentCount) + ' عملية دفع'));
         kpis.appendChild(kpi('طلبات لسه مفتوحة', F.number(r.openCount), r.voidCount ? (F.number(r.voidCount) + ' ملغي') : ''));
@@ -1759,6 +1840,8 @@
         $('#btnUsersBack').onclick = () => showScreen('screen-tables');
         $('#btnCreateUser').onclick = createUserFromForm;
         $('#btnReport').onclick = async () => { await renderReport(); showScreen('screen-report'); };
+        const epc = $('#editPayCancel'); if (epc) epc.onclick = () => { $('#editPayModal').hidden = true; };
+        const eps = $('#editPaySave'); if (eps) eps.onclick = saveEditPay;
         $('#btnReportBack').onclick = () => showScreen('screen-tables');
         $('#btnSettings').onclick = async () => { showScreen('screen-settings'); await renderStatus(); await renderUpdate(); await renderDevices(); };
         $('#btnCheckUpdate').onclick = async () => {

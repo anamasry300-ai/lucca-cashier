@@ -12,7 +12,8 @@
 
     const Repo = global.LuccaDB;
     const Auth = global.LuccaAuth;
-    const METHODS = ['cash', 'card', 'transfer'];
+    const METHODS = ['cash', 'card', 'transfer', 'instapay'];
+    const METHOD_LABELS = { cash: 'كاش', card: 'فيزا', transfer: 'تحويل', instapay: 'إنستا باي' };
 
     function fail(msg) { throw new Error(msg); }
 
@@ -219,6 +220,28 @@
                 if (rec + 0.001 < Math.min(value, remaining)) fail('المبلغ المستلم أقل من المطلوب');
             }
             return Repo.addPayment(orderId, m, value, rec);
+        },
+
+        /** تعديل طريقة دفع بعد ما الطلب اتقفل — للمشرف/المدير، وبيتسجل في تاريخ الطلب. */
+        async changePaymentMethod(paymentId, method, reason) {
+            const me = guardSupervisor();
+            const m = validate.method(method);
+            const who = me && me.userId ? ((me.name || me.userId)) : '';
+            const r = await Repo.editPaymentMethod(paymentId, m, { by: who, reason: reason || '' });
+            if (!r.changed) fail('الدفعة بنفس الطريقة بالفعل');
+            return r;
+        },
+
+        /** تاريخ التعديلات على الطلب (أي تعديل بعد الإقفال بيتسجل هنا). */
+        async history(orderId) {
+            const order = await Repo.getOrder(orderId);
+            return (order && order.history) || [];
+        },
+
+        /** آخر الأوردرات المقفولة لتعديلها. */
+        async settled(limit) {
+            guardSupervisor();
+            return Repo.listSettledOrders(limit || 30);
         },
 
         /** دفع الباقي بالكامل (توافق للخلف مع الشاشات القديمة). */
@@ -1256,9 +1279,11 @@
                 cash: r.byMethod.cash || 0,
                 card: r.byMethod.card || 0,
                 transfer: r.byMethod.transfer || 0,
+                instapay: r.byMethod.instapay || 0,
                 cashPct: pct(r.byMethod.cash || 0),
                 cardPct: pct(r.byMethod.card || 0),
-                transferPct: pct(r.byMethod.transfer || 0)
+                transferPct: pct(r.byMethod.transfer || 0),
+                instapayPct: pct(r.byMethod.instapay || 0)
             };
         },
 

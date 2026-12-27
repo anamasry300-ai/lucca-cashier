@@ -262,6 +262,47 @@
     // ---------- الأوردرات ----------
 
     /** حفظ تعديل على أوردر موجود + تسجيله للمزامنة. */
+
+    /** آخر الأوردرات المقفولة (للمراجعة والتعديل) — الأحدث الأول. */
+    async function listSettledOrders(limit) {
+        const rows = await run(['orders'], 'readonly', (s) => reqToPromise(s.orders.getAll()));
+        return rows.filter((o) => o.status === 'settled')
+            .sort((a, b) => String(b.settledAt || b.updatedAt || '').localeCompare(String(a.settledAt || a.updatedAt || '')))
+            .slice(0, limit || 30);
+    }
+
+    /** تعديل طريقة دفع على أوردر مقفول — من غير أي مسح، وكل تعديل بيتسجل في تاريخ الطلب. */
+    async function editPaymentMethod(paymentId, method, meta) {
+        const m = meta || {};
+        return run(['payments', 'orders', 'audit', 'outbox'], 'readwrite', async (s) => {
+            const pay = await reqToPromise(s.payments.get(paymentId));
+            if (!pay) throw new Error('الدفعة غير موجودة');
+            const from = pay.method;
+            if (from === method) return { changed: false, from: from, to: method };
+            const now = new Date().toISOString();
+            const updated = Object.assign({}, pay, { method: method, updatedAt: now, methodHistory: (pay.methodHistory || []).concat([{ at: now, from: from, to: method, by: m.by || '' }]) });
+            s.payments.put(updated);
+            const order = await reqToPromise(s.orders.get(pay.orderId));
+            if (order) {
+                order.history = (order.history || []).concat([{
+                    at: now,
+                    by: m.by || '',
+                    action: 'payment_method',
+                    paymentId: paymentId,
+                    amount: Number(pay.amount) || 0,
+                    from: from,
+                    to: method,
+                    note: m.reason || ''
+                }]);
+                order.updatedAt = now;
+                s.orders.put(order);
+                s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: order.id, op: 'upsert', payload: order, at: now, synced: 0 });
+            }
+            s.audit.put({ id: uid('au'), at: now, action: 'payment.method_change', orderId: pay.orderId, detail: (m.by || '') + ' ' + from + '→' + method + ' ' + (pay.amount || '') });
+            return { changed: true, from: from, to: method, order: order };
+        });
+    }
+
     async function saveOrder(order) {
         if (!order || !order.id) throw new Error('طلب غير صالح');
         return run(['orders', 'outbox'], 'readwrite', (s) => {
@@ -1855,6 +1896,8 @@
         deleteProduct,
         getOrder,
         saveOrder,
+        listSettledOrders,
+        editPaymentMethod,
         getOpenOrderForTable,
         openOrder,
         addItem,

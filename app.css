@@ -639,3 +639,12 @@ body.bm-open .bm-fab{display:none;}
 .loyalty-free p{margin:0;font-size:12.5px;color:#f0d79a}
 .loyalty-free select{width:100%;padding:9px 10px;border-radius:10px;border:1px solid rgba(120,158,255,.25);background:rgba(5,7,15,.6);color:#eaf0ff;font-size:14px}
 .loyalty-free .btn{align-self:flex-start}
+
+/* ===== تعديل دفع أوردر مقفول ===== */
+.edit-pay-rows{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.edit-pay-row{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:center;border:1px solid rgba(120,158,255,.18);border-radius:12px;padding:8px 10px;background:rgba(10,19,48,.5)}
+.edit-pay-row .amt{font-weight:700;color:#eaf0ff}
+.edit-pay-row select{padding:8px;border-radius:9px;border:1px solid rgba(120,158,255,.25);background:rgba(5,7,15,.6);color:#eaf0ff}
+.edit-pay-row .old{font-size:12px;color:#9aa8c7}
+.settled-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px dashed rgba(120,158,255,.15)}
+.settled-row:last-child{border-bottom:none}
