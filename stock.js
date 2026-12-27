@@ -1033,40 +1033,59 @@
 
     // ================= الغلاف =================
 
-    /** المصروفات: إضافة سريعة + قائمة الشهر + الإجمالي. */
+    /** المصروفات: إضافة سريعة بتصنيفات جاهزة (ضغطة واحدة) + قائمة الشهر + إجمالي النهاردة. */
     async function renderExpenses(root) {
         const from = DB.dayKey(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
         const to = DB.dayKey();
         const sum = await S.expenses.summary(from, to);
+        const today = await S.expenses.summary(to, to);
         const card = el('div', 'list-card');
         card.appendChild(el('h2', null, 'مصروفات الشهر (' + money(sum.total) + ')'));
+        card.appendChild(el('p', 'muted', 'النهاردة: ' + money(today.total) + (today.count ? (' — ' + F.number(today.count) + ' مصروف') : '')));
+
+        // تصنيفات جاهزة: ضغطة واحدة تختار التصنيف
+        let picked = lastExpenseCategory() || S.expenses.categories[0];
+        const chips = el('div', 'expense-chips');
+        const paint = () => {
+            chips.querySelectorAll('.expense-chip').forEach((b) => b.classList.toggle('active', b.dataset.cat === picked));
+        };
+        S.expenses.categories.forEach((c) => {
+            const b = el('button', 'expense-chip', c);
+            b.type = 'button';
+            b.dataset.cat = c;
+            b.onclick = () => { picked = c; rememberExpenseCategory(c); paint(); };
+            chips.appendChild(b);
+        });
+        card.appendChild(chips);
 
         const form = el('div');
         form.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0;';
-        const cat = el('select');
-        S.expenses.categories.forEach((c) => { const o = el('option', null, c); o.value = c; cat.appendChild(o); });
         const amount = el('input');
         amount.type = 'number';
         amount.min = '0';
+        amount.inputMode = 'decimal';
         amount.placeholder = 'المبلغ (ج.م)';
         const note = el('input');
         note.type = 'text';
         note.placeholder = 'ملاحظة (اختياري)';
-        note.style.gridColumn = '1 / -1';
-        const addBtn = el('button', 'btn small', '➕ إضافة مصروف');
+        const addBtn = el('button', 'btn small', '➕ سجّل المصروف');
         addBtn.type = 'button';
         addBtn.onclick = async () => {
             try {
-                await S.expenses.create({ category: cat.value, amount: amount.value, note: note.value });
-                toast('اتسجل المصروف ✓', 'ok');
+                await S.expenses.create({ category: picked, amount: amount.value, note: note.value });
+                rememberExpenseCategory(picked);
+                toast('اتسجل ' + picked + ' ' + money(amount.value) + ' ✓', 'ok');
                 await renderStock(root);
             } catch (e) { toast(e.message, 'error'); }
         };
-        form.appendChild(cat); form.appendChild(amount); form.appendChild(note); form.appendChild(addBtn);
+        amount.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') addBtn.click(); });
+        form.appendChild(amount); form.appendChild(addBtn); form.appendChild(note);
+        note.style.gridColumn = '1 / -1';
         card.appendChild(form);
+        paint();
 
         if (!sum.rows.length) {
-            card.appendChild(el('p', 'muted', 'مفيش مصروفات متسجلة الشهر ده. سجّل الكهرباء والإيجار والمرتبات هنا، وباتمان كمان بيسجلها بالكلام.'));
+            card.appendChild(el('p', 'muted', 'مفيش مصروفات متسجلة الشهر ده. اختار تصنيف، اكتب المبلغ، واضغط سجّل — وباتمان كمان بيسجلها بالكلام.'));
         }
         sum.rows.slice(0, 30).forEach((r) => {
             const row = el('div', 'list-row');
@@ -1082,6 +1101,14 @@
         const byCat = Object.keys(sum.byCategory).map((k) => k + ': ' + money(sum.byCategory[k])).join(' · ');
         if (byCat) card.appendChild(el('p', 'muted', byCat));
         root.appendChild(card);
+    }
+
+    /** آخر تصنيف مستخدم — عشان التسجيل السريع يبقى ضغطة واحدة. */
+    function lastExpenseCategory() {
+        try { return localStorage.getItem('lucca.expenseCat') || ''; } catch (e) { return ''; }
+    }
+    function rememberExpenseCategory(cat) {
+        try { localStorage.setItem('lucca.expenseCat', cat); } catch (e) { /* مش حرج */ }
     }
 
     async function renderStock(root) {

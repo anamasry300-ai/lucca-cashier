@@ -10,7 +10,7 @@
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
     // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
-    const APP_VERSION = '2.19.0';
+    const APP_VERSION = '2.20.0';
 
     const state = {
         tables: [],
@@ -1120,6 +1120,11 @@
         if (r.refundCount) {
             const rm = Object.keys(r.refundsByMethod || {}).map((m) => (METHOD_NAMES[m] || m) + ' ' + money(r.refundsByMethod[m])).join(' · ');
             kpis.appendChild(kpi('استردادات', money(r.refundTotal || 0), F.number(r.refundCount) + ' عملية' + (rm ? (' — ' + rm) : '')));
+        }
+        if (r.expensesCount) {
+            const exm = Object.keys(r.expensesByCategory || {}).map((k) => k + ' ' + money(r.expensesByCategory[k])).join(' · ');
+            kpis.appendChild(kpi('مصروفات اليوم', money(r.expensesTotal || 0), F.number(r.expensesCount) + ' مصروف' + (exm ? (' — ' + exm) : '')));
+            kpis.appendChild(kpi('الصافي بعد المصروفات', money(r.net || 0)));
         }
         kpis.appendChild(kpi('عدد الفواتير', F.number(r.orderCount), F.number(r.paymentCount) + ' عملية دفع'));
         kpis.appendChild(kpi('طلبات لسه مفتوحة', F.number(r.openCount), r.voidCount ? (F.number(r.voidCount) + ' ملغي') : ''));

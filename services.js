@@ -11,6 +11,8 @@
     'use strict';
 
     const Repo = global.LuccaDB;
+    // بعض الخدمات بتنادي DB.dayKey — لازم يكون معرّف هنا وإلا المصروف/الصيانة بيرموا خطأ
+    const DB = Repo;
     const Auth = global.LuccaAuth;
     const METHODS = ['cash', 'card', 'transfer', 'instapay'];
     const METHOD_LABELS = { cash: 'كاش', card: 'فيزا', transfer: 'تحويل', instapay: 'إنستا باي' };
@@ -1167,7 +1169,7 @@
     };
 
     // ================= المصروفات =================
-    const EXPENSE_CATEGORIES = ['كهرباء', 'ماية', 'غاز', 'نت', 'إيجار', 'مرتبات', 'صيانة', 'نقل', 'أخرى'];
+    const EXPENSE_CATEGORIES = ['كهرباء', 'ماية', 'غاز', 'نت', 'إيجار', 'مرتبات', 'صيانة', 'نقل', 'مشتريات سوق', 'خامات', 'أخرى'];
 
     const ExpenseService = {
         categories: EXPENSE_CATEGORIES,
@@ -1236,6 +1238,13 @@
             if (Math.abs(r.total + r.excessDelta - rawSum) > 0.005) {
                 r.warning = 'تحذير: حساب اليوم مش مطابق للسجل، راجع المدفوعات';
             }
+            // مصروفات نفس يوم العمل — عشان تظهر في تقرير اليوم وإغلاق الوردية
+            const expenses = await ExpenseService.summary(r.day, r.day);
+            r.expensesTotal = expenses.total;
+            r.expensesCount = expenses.count;
+            r.expensesByCategory = expenses.byCategory;
+            r.expenses = expenses.rows;
+            r.net = Math.round(((Number(r.total) || 0) - expenses.total) * 100) / 100;
             return r;
         },
         /** التكلفة والربح: مبيعات − مشتريات − مصروفات. */

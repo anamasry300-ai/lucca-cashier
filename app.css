@@ -680,3 +680,26 @@ body.bm-open .bm-fab{display:none;}
     outline: 1px solid rgba(120,170,255,0.55);
 }
 .suborders-box .sub-row .ok { color: #6fdc9a; }
+
+/* ===== تصنيفات المصروفات الجاهزة ===== */
+.expense-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 8px 0;
+}
+.expense-chip {
+    border: 1px solid rgba(255,255,255,0.16);
+    background: rgba(255,255,255,0.05);
+    color: inherit;
+    padding: 8px 12px;
+    border-radius: 999px;
+    font-size: 14px;
+    cursor: pointer;
+}
+.expense-chip.active {
+    background: #1f3a8a;
+    border-color: #3b63d6;
+    color: #fff;
+    font-weight: 700;
+}
