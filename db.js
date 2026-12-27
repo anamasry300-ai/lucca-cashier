@@ -266,8 +266,9 @@
     /** آخر الأوردرات المقفولة (للمراجعة والتعديل) — الأحدث الأول. */
     async function listSettledOrders(limit) {
         const rows = await run(['orders'], 'readonly', (s) => reqToPromise(s.orders.getAll()));
-        return rows.filter((o) => o.status === 'settled')
-            .sort((a, b) => String(b.settledAt || b.updatedAt || '').localeCompare(String(a.settledAt || a.updatedAt || '')))
+        // الفاتورة المسترجعة (كليًا أو جزئيًا) بتفضل ظاهرة — الاسترداد بيتسجل عليها مش بيمسحها
+        return rows.filter((o) => o.status === 'settled' || o.status === 'refunded' || (Number(o.refundedTotal) || 0) > 0)
+            .sort((a, b) => String(b.settledAt || b.updatedAt || b.refundedAt || '').localeCompare(String(a.settledAt || a.updatedAt || a.refundedAt || '')))
             .slice(0, limit || 30);
     }
 
@@ -498,7 +499,7 @@
      * - استرداد كامل بيرجّع المخزون وبيحوّل حالة الطلب لـrefunded.
      * - استرداد جزئي بيسيب الطلب settled والمبلغ المدفوع بيقل.
      */
-    async function refundOrder(orderId, amount, method, reason) {
+    async function refundOrder(orderId, amount, method, reason, actorName) {
         const deviceId = await getDeviceId();
         return run(['orders', 'order_items', 'payments', 'outbox', 'audit', 'settings', 'ingredients', 'recipes', 'stock_moves'], 'readwrite', async (s) => {
             const order = await reqToPromise(s.orders.get(orderId));
@@ -542,6 +543,14 @@
                 // استرداد جزئي: الباقي لسه على الطلب وممكن يتحصل تاني
                 order.status = 'open';
             }
+            order.history = (order.history || []).concat([{
+                at: now.toISOString(),
+                by: actorName || actor() || '',
+                action: 'refund',
+                amount: value,
+                method: refund.method,
+                note: reason || ''
+            }]);
             s.orders.put(order);
 
             // استرداد كامل لطلب كان متحصل → نرجّع بالظبط اللي اتخصم وقت البيع
@@ -949,6 +958,10 @@
         const settledToday = orders.filter((o) => o.status === 'settled');
         const discountTotal = Math.round(settledToday.reduce((a, o) => a + (Number(o.discount) || 0) + (Number(o.itemDiscount) || 0), 0) * 100) / 100;
         const grossTotal = Math.round(settledToday.reduce((a, o) => a + (Number(o.grossSubtotal != null ? o.grossSubtotal : o.subtotal) || 0), 0) * 100) / 100;
+        const refundRows = payments.filter((p) => p.type === 'refund' || (Number(p.amount) || 0) < 0);
+        const refundTotal = Math.round(refundRows.reduce((a, p) => a + Math.abs(Number(p.amount) || 0), 0) * 100) / 100;
+        const refundsByMethod = {};
+        refundRows.forEach((p) => { refundsByMethod[p.method] = Math.round(((refundsByMethod[p.method] || 0) + Math.abs(Number(p.amount) || 0)) * 100) / 100; });
 
         return {
             day: d,
@@ -968,6 +981,9 @@
             excessTotal: Math.round(excessTotal * 100) / 100,
             discountTotal: discountTotal,
             grossTotal: grossTotal,
+            refundCount: refundRows.length,
+            refundTotal: refundTotal,
+            refundsByMethod: refundsByMethod,
             doubleOpened: doubleOpened
         };
     }

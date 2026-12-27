@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.17.0">
+<link rel="stylesheet" href="app.css?v=2.18.0">
 </head>
 <body>
 
@@ -135,6 +135,19 @@
             <button class="btn pay" id="editPaySave" type="button">💾 حفظ التعديل</button>
         </div>
         <p class="muted">أي تعديل بيتسجل في تاريخ الطلب باسم اللي عمله والوقت — مفيش أي دفعة بتتمسح.</p>
+    </div>
+</div>
+
+
+<div class="modal" id="orderHistoryModal" hidden>
+    <div class="modal-card">
+        <h2 id="orderHistoryTitle">سجل الطلب</h2>
+        <p class="muted" id="orderHistoryMeta">—</p>
+        <div id="orderHistoryRows" class="edit-pay-rows"></div>
+        <div class="modal-actions">
+            <button class="btn ghost" id="orderHistoryClose" type="button">رجوع</button>
+        </div>
+        <p class="muted">كل تعديل وكل استرداد بيتسجل هنا بالوقت والاسم — مفيش أي سطر بيتمسح.</p>
     </div>
 </div>
 
@@ -593,17 +606,17 @@
 <div id="toast" class="toast" hidden></div>
 <div id="luccaPrintStage" class="lucca-print-stage" aria-hidden="true"></div>
 
-<script src="format.js?v=2.17.0"></script>
-<script src="menu.js?v=2.17.0"></script>
-<script src="db.js?v=2.17.0"></script>
-<script src="auth.js?v=2.17.0"></script>
-<script src="services.js?v=2.17.0"></script>
-<script src="printer.js?v=2.17.0"></script>
-<script src="stock.js?v=2.17.0"></script>
-<script src="batman.js?v=2.17.0"></script>
-<script src="sync.js?v=2.17.0"></script>
-<script src="vendor/qrcode.js?v=2.17.0"></script>
-<script src="receipt.js?v=2.17.0"></script>
-<script src="app.js?v=2.17.0"></script>
+<script src="format.js?v=2.18.0"></script>
+<script src="menu.js?v=2.18.0"></script>
+<script src="db.js?v=2.18.0"></script>
+<script src="auth.js?v=2.18.0"></script>
+<script src="services.js?v=2.18.0"></script>
+<script src="printer.js?v=2.18.0"></script>
+<script src="stock.js?v=2.18.0"></script>
+<script src="batman.js?v=2.18.0"></script>
+<script src="sync.js?v=2.18.0"></script>
+<script src="vendor/qrcode.js?v=2.18.0"></script>
+<script src="receipt.js?v=2.18.0"></script>
+<script src="app.js?v=2.18.0"></script>
 </body>
 </html>

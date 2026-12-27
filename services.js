@@ -266,7 +266,8 @@
             if (!(value > 0)) fail('مبلغ الاسترداد لازم يكون أكبر من صفر');
             if (value > paidTotal + 0.001) fail('مبلغ الاسترداد أكبر من المدفوع (' + paidTotal + ')');
             const m = method ? validate.method(method) : (order.paymentMethod || 'cash');
-            return Repo.refundOrder(orderId, value, m, why);
+            const me = (typeof Auth !== 'undefined' && Auth.currentUser) ? Auth.currentUser() : null;
+            return Repo.refundOrder(orderId, value, m, why, me ? (me.name || me.userId) : '');
         },
 
         /** كل دفعات الطلب. */

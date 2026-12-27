@@ -315,3 +315,41 @@ test('الجرد بيرفض كمية سالبة أو جرد فاضي', async () 
   await assert.rejects(() => S.inventory.stocktake({ rows: [] }), /صنف واحد/);
   await assert.rejects(() => S.inventory.stocktake({ rows: [{ ingredientId: ing.id, counted: -1 }] }), /بالسالب/);
 });
+
+test('استرداد جزئي: الفاتورة تفضل ظاهرة في القائمة وتاريخها فيه سطر بالوقت والاسم', async () => {
+  const S = window.LuccaServices;
+  const prods = await S.menu.products();
+  const o = await S.order.openForTable(9);
+  await S.order.addProduct(o.id, prods[0], null);
+  const total = (await S.order.get(o.id)).total;
+  await S.order.pay(o.id, 'cash', total, null);
+  const part = Math.round((total / 2) * 100) / 100;
+  await S.order.refund(o.id, part, 'instapay', 'استرداد جزئي تجربة');
+
+  const after = await S.order.get(o.id);
+  assert.ok((after.refundedTotal || 0) >= part - 0.001, 'الاسترداد متسجل على الطلب');
+  const hist = await S.order.history(o.id);
+  const line = hist.filter((h) => h.action === 'refund').slice(-1)[0];
+  assert.ok(line, 'لازم يبقى فيه سطر استرداد في تاريخ الطلب');
+  assert.equal(line.method, 'instapay');
+  assert.ok(line.by, 'السطر لازم يبقى فيه اسم اللي عمله');
+  assert.ok(line.at, 'والوقت');
+
+  const listed = await S.order.settled(500);
+  assert.ok(listed.some((x) => x.id === o.id), 'الفاتورة المسترجعة جزئيًا لازم تفضل في قائمة الفواتير');
+});
+
+test('تقرير اليوم بيحسب الاستردادات وطريقتها', async () => {
+  const S = window.LuccaServices;
+  const prods = await S.menu.products();
+  const o = await S.order.openForTable(10);
+  await S.order.addProduct(o.id, prods[0], null);
+  const total = (await S.order.get(o.id)).total;
+  await S.order.pay(o.id, 'cash', total, null);
+  await S.order.refund(o.id, 5, 'instapay', 'استرداد في التقرير');
+  const r = await S.order.report ? await S.order.report() : null;
+  const rep = r || await window.LuccaDB.dayReport();
+  assert.ok((rep.refundCount || 0) >= 1, 'عدد الاستردادات في التقرير');
+  assert.ok((rep.refundTotal || 0) >= 5 - 0.001, 'إجمالي الاستردادات');
+  assert.ok((rep.refundsByMethod.instapay || 0) >= 5 - 0.001, 'استرداد إنستا باي متحسب');
+});

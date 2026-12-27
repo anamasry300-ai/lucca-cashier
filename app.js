@@ -10,7 +10,7 @@
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
     // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
-    const APP_VERSION = '2.17.0';
+    const APP_VERSION = '2.18.0';
 
     const state = {
         tables: [],
@@ -736,6 +736,7 @@
             $('#receiptModal').hidden = true;
             await renderTables();
             toast(res.full ? ('تم استرداد ' + money(res.refunded) + ' وإرجاع المخزون ✓') : ('تم استرداد ' + money(res.refunded) + ' — المتبقي مدفوع ' + money(res.remainingPaid)), 'ok');
+            if (document.querySelector('#screen-report.active')) { try { await renderReport(); } catch (e) { /* مش حرج */ } }
         } catch (e) {
             toast(e.message || 'تعذر الاسترداد', 'error');
         } finally {
@@ -969,6 +970,60 @@
         } catch (e) { toast(e.message || 'تعذر الحفظ', 'error'); }
     }
 
+
+    /** استرداد من فاتورة مقفولة (مش بس بعد الدفع فورًا). */
+    async function openRefundFor(orderId) {
+        try {
+            const order = await S.order.get(orderId);
+            if (!order) { toast('الطلب غير موجود', 'error'); return; }
+            const paid = Math.max(0, Number(order.paidTotal) || 0);
+            if (!(paid > 0)) { toast('مفيش مبلغ مدفوع قابل للاسترداد', 'error'); return; }
+            const pays = await S.order.payments(orderId);
+            const last = pays.filter((p) => Number(p.amount) > 0).slice(-1)[0];
+            state.refund = { orderId: orderId, method: (last && last.method) || order.paymentMethod || 'cash' };
+            $('#refundMax').textContent = 'المدفوع القابل للاسترداد: ' + money(paid) + ' — ' + (order.orderNumber || order.id);
+            $('#refundAmount').value = String(paid);
+            $('#refundReason').value = '';
+            document.querySelectorAll('#refundMethods .pay-method').forEach((b) => {
+                b.classList.toggle('active', b.dataset.method === state.refund.method);
+            });
+            $('#refundModal').hidden = false;
+        } catch (e) { toast(e.message || 'تعذر فتح الاسترداد', 'error'); }
+    }
+
+
+    /** سجل الطلب: كل تعديل دفع وكل استرداد بالوقت والاسم. */
+    async function openOrderHistory(orderId) {
+        try {
+            const order = await S.order.get(orderId);
+            const rows = await S.order.history(orderId);
+            const host = $('#orderHistoryRows');
+            host.textContent = '';
+            $('#orderHistoryTitle').textContent = 'سجل الطلب ' + ((order && (order.orderNumber || order.id)) || '');
+            const parts = [];
+            if (order) {
+                parts.push('الإجمالي ' + money(order.total));
+                parts.push('مدفوع ' + money(order.paidTotal || 0));
+                if ((Number(order.refundedTotal) || 0) > 0) parts.push('مسترجع ' + money(order.refundedTotal));
+            }
+            $('#orderHistoryMeta').textContent = parts.join(' · ');
+            if (!rows.length) host.appendChild(el('p', 'muted', 'مفيش تعديلات على الطلب ده.'));
+            rows.slice().reverse().forEach((h) => {
+                const row = el('div', 'edit-pay-row');
+                const when = F.dateTime(h.at);
+                const what = h.action === 'refund'
+                    ? ('استرداد ' + money(h.amount || 0) + ' — ' + (METHOD_NAMES[h.method] || h.method || ''))
+                    : (h.action === 'payment.method'
+                        ? ('تعديل طريقة الدفع من ' + (METHOD_NAMES[h.from] || h.from) + ' إلى ' + (METHOD_NAMES[h.to] || h.to))
+                        : (h.action || 'تعديل'));
+                row.appendChild(el('div', 'strong', what));
+                row.appendChild(el('div', 'muted', when + (h.by ? (' · ' + h.by) : '') + (h.note ? (' · ' + h.note) : '')));
+                host.appendChild(row);
+            });
+            $('#orderHistoryModal').hidden = false;
+        } catch (e) { toast(e.message || 'تعذر فتح السجل', 'error'); }
+    }
+
     async function renderSettledList(host) {
         try {
             const rows = await S.order.settled(15);
@@ -981,10 +1036,21 @@
                 left.appendChild(el('div', 'strong', o.orderNumber || o.id));
                 left.appendChild(el('div', 'muted', money(o.total) + ' · ' + (o.tableId != null ? ('طاولة ' + o.tableId) : (o.type === 'delivery' ? 'دليفري' : 'تيك أواي'))));
                 row.appendChild(left);
+                const acts = el('div');
+                acts.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
                 const b = el('button', 'btn small ghost', '✏️ تعديل الدفع');
                 b.type = 'button';
                 b.onclick = () => openEditPay(o.id);
-                row.appendChild(b);
+                acts.appendChild(b);
+                const rb = el('button', 'btn small ghost', '↩️ استرداد');
+                rb.type = 'button';
+                rb.onclick = () => openRefundFor(o.id);
+                acts.appendChild(rb);
+                const hb = el('button', 'btn small ghost', '📜 السجل');
+                hb.type = 'button';
+                hb.onclick = () => openOrderHistory(o.id);
+                acts.appendChild(hb);
+                row.appendChild(acts);
                 card.appendChild(row);
             });
             host.appendChild(card);
@@ -1011,6 +1077,10 @@
         kpis.appendChild(kpi('تحويل', money(r.byMethod.transfer || 0)));
         kpis.appendChild(kpi('إنستا باي', money(r.byMethod.instapay || 0)));
         kpis.appendChild(kpi('الخصومات', money(r.discountTotal || 0), r.grossTotal ? ('قبل الخصم ' + money(r.grossTotal)) : ''));
+        if (r.refundCount) {
+            const rm = Object.keys(r.refundsByMethod || {}).map((m) => (METHOD_NAMES[m] || m) + ' ' + money(r.refundsByMethod[m])).join(' · ');
+            kpis.appendChild(kpi('استردادات', money(r.refundTotal || 0), F.number(r.refundCount) + ' عملية' + (rm ? (' — ' + rm) : '')));
+        }
         kpis.appendChild(kpi('عدد الفواتير', F.number(r.orderCount), F.number(r.paymentCount) + ' عملية دفع'));
         kpis.appendChild(kpi('طلبات لسه مفتوحة', F.number(r.openCount), r.voidCount ? (F.number(r.voidCount) + ' ملغي') : ''));
         body.appendChild(kpis);
@@ -1930,6 +2000,8 @@
         };
         $('#btnRefund').onclick = openRefund;
         $('#refundCancel').onclick = () => { $('#refundModal').hidden = true; };
+        const ohClose = $('#orderHistoryClose');
+        if (ohClose) ohClose.onclick = () => { $('#orderHistoryModal').hidden = true; };
         $('#refundConfirm').onclick = confirmRefund;
         document.querySelectorAll('#refundMethods .pay-method').forEach((b) => {
             b.onclick = () => {

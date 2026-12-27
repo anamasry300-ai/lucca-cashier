@@ -32,3 +32,9 @@ test('شاشة التقرير فيها قائمة الفواتير المقفو�
   assert.ok(/id="editPayModal"/.test(html));
   assert.ok(/renderSettledList/.test(app));
 });
+
+test('الاسترداد بيتسجل في تاريخ الطلب وبيظهر على الفاتورة المقفولة', () => {
+  assert.ok(/action: 'refund'/.test(db), 'سطر تاريخ للاسترداد');
+  assert.ok(/openRefundFor/.test(app), 'استرداد من قائمة الفواتير المقفولة');
+  assert.ok(/↩️ استرداد/.test(app), 'زرار الاسترداد موجود');
+});
