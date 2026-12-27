@@ -247,16 +247,25 @@
         const tables = await reqToPromise(tx.objectStore('tables').getAll());
         const openOrders = await reqToPromise(tx.objectStore('orders').index('status').getAll('open'));
         const byTable = {};
-        openOrders.forEach((o) => { if (o.tableId != null) byTable[String(o.tableId)] = o; });
+        const subsByParent = {};
+        openOrders.forEach((o) => {
+            if (o.parentId) { (subsByParent[o.parentId] = subsByParent[o.parentId] || []).push(o); return; }
+            if (o.tableId != null) byTable[String(o.tableId)] = o;
+        });
+        const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
         return tables
             .sort((a, b) => a.number - b.number)
-            .map((t) => ({
-                id: t.id,
-                number: t.number,
-                zone: t.zone,
-                active: t.active !== false,
-                order: byTable[String(t.id)] || null
-            }));
+            .map((t) => {
+                const order = byTable[String(t.id)] || null;
+                if (order) {
+                    const subs = subsByParent[order.id] || [];
+                    order.subCount = subs.length;
+                    order.subsOpen = subs.filter((o) => o.status === 'open').length;
+                    order.rollupTotal = r2((Number(order.total) || 0) + subs.reduce((a, o) => a + (Number(o.total) || 0), 0));
+                    order.rollupPaid = r2((Number(order.paidTotal) || 0) + subs.reduce((a, o) => a + (Number(o.paidTotal) || 0), 0));
+                }
+                return { id: t.id, number: t.number, zone: t.zone, active: t.active !== false, order: order };
+            });
     }
 
     // ---------- الأوردرات ----------
@@ -264,6 +273,92 @@
     /** حفظ تعديل على أوردر موجود + تسجيله للمزامنة. */
 
     /** آخر الأوردرات المقفولة (للمراجعة والتعديل) — الأحدث الأول. */
+    /**
+     * أوردر فرعي جوه طاولة واحدة: إجمالي ودفع مستقل، والطاولة بتتجمع منهم.
+     * الأوردر الأصلي بيفضل مفتوح لحد ما آخر فرعي يتقفل.
+     */
+    async function createSubOrder(parentOrderId, label) {
+        const deviceId = await getDeviceId();
+        const cashierName = await getSetting('cashierName', '');
+        return run(['orders', 'settings', 'outbox', 'audit'], 'readwrite', async (s) => {
+            const parent = await reqToPromise(s.orders.get(parentOrderId));
+            if (!parent) throw new Error('الطلب الأصلي غير موجود');
+            if (parent.parentId) throw new Error('مينفعش تعمل فرعي جوه فرعي');
+            if (parent.status !== 'open') throw new Error('الطلب الأصلي مش مفتوح');
+            const all = await reqToPromise(s.orders.getAll());
+            const subs = all.filter((o) => o.parentId === parentOrderId);
+            const n = subs.length + 1;
+            const seqRow = await reqToPromise(s.settings.get('orderSeq'));
+            const seq = (seqRow ? seqRow.value : 0) + 1;
+            s.settings.put({ key: 'orderSeq', value: seq });
+            const now = new Date();
+            const id = deviceId + '-' + String(seq).padStart(6, '0');
+            const sub = {
+                id: id,
+                deviceId: deviceId,
+                seq: seq,
+                orderNumber: (parent.orderNumber || parent.id) + '-ف' + n,
+                parentId: parentOrderId,
+                label: label || ('فرعي ' + n),
+                tableId: parent.tableId != null ? parent.tableId : null,
+                type: parent.type || 'dine-in',
+                status: 'open',
+                openedAt: now.toISOString(),
+                day: dayKey(now),
+                cashier: cashierName || '',
+                openedBy: actor(),
+                subtotal: 0,
+                discount: 0,
+                discountType: 'amount',
+                discountValue: 0,
+                total: 0,
+                printed: false
+            };
+            s.orders.put(sub);
+            s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: id, op: 'upsert', payload: sub, at: now.toISOString(), synced: 0 });
+            s.audit.put({ id: uid('au'), at: now.toISOString(), action: 'order.sub.create', orderId: id, detail: parent.orderNumber + ' · ' + sub.label, by: actor() });
+            return sub;
+        });
+    }
+
+    /** كل الأوردرات الفرعية لطاولة. */
+    async function listSubOrders(parentOrderId) {
+        const db = await openDb();
+        const tx = db.transaction('orders', 'readonly');
+        const all = await reqToPromise(tx.objectStore('orders').getAll());
+        return all.filter((o) => o.parentId === parentOrderId)
+            .sort((a, b) => String(a.openedAt || '').localeCompare(String(b.openedAt || '')));
+    }
+
+    /** تجميع الطاولة: الأصل + الفرعيات = إجمالي واحد. */
+    async function tableRollup(parentOrderId) {
+        const db = await openDb();
+        const tx = db.transaction('orders', 'readonly');
+        const parent = await reqToPromise(tx.objectStore('orders').get(parentOrderId));
+        const all = await reqToPromise(tx.objectStore('orders').getAll());
+        const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+        const subs = all.filter((o) => o.parentId === parentOrderId)
+            .sort((a, b) => String(a.openedAt || '').localeCompare(String(b.openedAt || '')))
+            .map((o) => ({ id: o.id, label: o.label || '', orderNumber: o.orderNumber, status: o.status,
+                total: r2(o.total), paidTotal: r2(o.paidTotal), remaining: r2(Math.max(0, (Number(o.total) || 0) - (Number(o.paidTotal) || 0))) }));
+        const own = r2(parent ? parent.total : 0);
+        const subsTotal = r2(subs.reduce((a, o) => a + o.total, 0));
+        const subsPaid = r2(subs.reduce((a, o) => a + o.paidTotal, 0));
+        const ownPaid = r2(parent ? parent.paidTotal : 0);
+        return {
+            parentId: parentOrderId,
+            parentNumber: parent ? parent.orderNumber : '',
+            ownTotal: own,
+            ownPaid: ownPaid,
+            subs: subs,
+            subsTotal: subsTotal,
+            grandTotal: r2(own + subsTotal),
+            paidTotal: r2(ownPaid + subsPaid),
+            remaining: r2(Math.max(0, own + subsTotal - ownPaid - subsPaid)),
+            openSubs: subs.filter((o) => o.status === 'open').length
+        };
+    }
+
     async function listSettledOrders(limit) {
         const rows = await run(['orders'], 'readonly', (s) => reqToPromise(s.orders.getAll()));
         // الفاتورة المسترجعة (كليًا أو جزئيًا) بتفضل ظاهرة — الاسترداد بيتسجل عليها مش بيمسحها
@@ -328,7 +423,7 @@
         const db = await openDb();
         const tx = db.transaction('orders', 'readonly');
         const open = await reqToPromise(tx.objectStore('orders').index('status').getAll('open'));
-        return open.find((o) => String(o.tableId) === String(tableId)) || null;
+        return open.find((o) => !o.parentId && String(o.tableId) === String(tableId)) || null;
     }
 
     /**
@@ -394,6 +489,11 @@
         return run(['orders', 'order_items', 'payments', 'outbox', 'audit', 'settings', 'ingredients', 'recipes', 'stock_moves'], 'readwrite', async (s) => {
             const order = await reqToPromise(s.orders.get(orderId));
             if (!order) throw new Error('الطلب غير موجود');
+            if (!order.parentId) {
+                const allNow = await reqToPromise(s.orders.getAll());
+                const openSubs = allNow.filter((o) => o.parentId === orderId && o.status === 'open');
+                if (openSubs.length) throw new Error('فيه ' + openSubs.length + ' أوردر فرعي لسه مفتوح — اقفله الأول');
+            }
             const items = await reqToPromise(s.order_items.index('orderId').getAll(orderId));
             if (!items.length) throw new Error('مفيش أصناف في الطلب');
             // طلب متحصل عليه بالكامل ممنوع، لكن لو اتعمل استرداد جزئي وفيه متبقي بيتحصل عادي
@@ -456,6 +556,28 @@
                 order.change = change;
             }
             s.orders.put(order);
+
+            // قفل الأوردر الأصلي لما آخر فرعي يتقفل — الطاولة كلها بتتقفل ساعتها بس
+            if (settledNow && order.parentId) {
+                const parent = await reqToPromise(s.orders.get(order.parentId));
+                if (parent && parent.status === 'open') {
+                    const allNow = await reqToPromise(s.orders.getAll());
+                    const stillOpen = allNow.filter((o) => o.parentId === parent.id && o.status === 'open' && o.id !== order.id);
+                    const parentTotal = Number(parent.total) || 0;
+                    const parentPaid = Number(parent.paidTotal) || 0;
+                    if (!stillOpen.length && parentPaid >= parentTotal - 0.001) {
+                        const parentItems = await reqToPromise(s.order_items.index('orderId').getAll(parent.id));
+                        const closeAt = new Date();
+                        parent.status = (parentItems.length || parentTotal > 0.001) ? 'settled' : 'closed';
+                        parent.closedAt = closeAt.toISOString();
+                        parent.autoClosed = true;
+                        if (parent.status === 'settled') { parent.settledAt = closeAt.toISOString(); parent.settledDay = dayKey(closeAt); }
+                        s.orders.put(parent);
+                        s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: parent.id, op: 'upsert', payload: parent, at: closeAt.toISOString(), synced: 0 });
+                        s.audit.put({ id: uid('au'), at: closeAt.toISOString(), action: 'order.rollup.close', orderId: parent.id, detail: 'اتقفل بعد ما كل الفرعيات اتقفلت', by: actor() });
+                    }
+                }
+            }
 
             s.outbox.put({ id: uid('ob'), entity: 'orders', entityId: orderId, op: 'upsert', payload: order, at: now.toISOString(), synced: 0 });
             s.outbox.put({ id: uid('ob'), entity: 'payments', entityId: payment.id, op: 'upsert', payload: payment, at: now.toISOString(), synced: 0 });
@@ -1912,6 +2034,9 @@
         deleteProduct,
         getOrder,
         saveOrder,
+        createSubOrder,
+        listSubOrders,
+        tableRollup,
         listSettledOrders,
         editPaymentMethod,
         getOpenOrderForTable,

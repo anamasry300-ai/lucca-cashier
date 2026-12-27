@@ -233,6 +233,18 @@
         },
 
         /** تاريخ التعديلات على الطلب (أي تعديل بعد الإقفال بيتسجل هنا). */
+        /** أوردر فرعي جوه طاولة واحدة — إجمالي ودفع مستقل. */
+        async createSubOrder(parentOrderId, label) {
+            if (!parentOrderId) fail('طلب غير معروف');
+            return Repo.createSubOrder(parentOrderId, label);
+        },
+
+        /** الأوردرات الفرعية لطاولة. */
+        async subOrders(parentOrderId) { return Repo.listSubOrders(parentOrderId); },
+
+        /** تجميع الطاولة: الأصل + الفرعيات. */
+        async rollup(parentOrderId) { return Repo.tableRollup(parentOrderId); },
+
         async history(orderId) {
             const order = await Repo.getOrder(orderId);
             return (order && order.history) || [];

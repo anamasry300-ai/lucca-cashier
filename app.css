@@ -648,3 +648,35 @@ body.bm-open .bm-fab{display:none;}
 .edit-pay-row .old{font-size:12px;color:#9aa8c7}
 .settled-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px dashed rgba(120,158,255,.15)}
 .settled-row:last-child{border-bottom:none}
+
+/* ===== الأوردرات الفرعية داخل الطاولة ===== */
+.suborders-box {
+    margin-top: 10px;
+    padding: 10px;
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 12px;
+    background: rgba(255,255,255,0.03);
+}
+.suborders-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    font-weight: 700;
+}
+.suborders-box .sub-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    border-radius: 10px;
+    background: rgba(255,255,255,0.04);
+    cursor: pointer;
+}
+.suborders-box .sub-row.active {
+    outline: 1px solid rgba(120,170,255,0.55);
+}
+.suborders-box .sub-row .ok { color: #6fdc9a; }

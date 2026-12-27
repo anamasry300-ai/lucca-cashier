@@ -10,7 +10,7 @@
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
     // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
-    const APP_VERSION = '2.18.0';
+    const APP_VERSION = '2.19.0';
 
     const state = {
         tables: [],
@@ -87,10 +87,15 @@
                 st.appendChild(el('span', 'dot'));
                 st.appendChild(document.createTextNode('مشغولة'));
                 card.appendChild(st);
-                const remaining = Math.max(0, Math.round(((t.order.total || 0) - (t.order.paidTotal || 0)) * 100) / 100);
+                const totalView = t.order.rollupTotal != null ? t.order.rollupTotal : (t.order.total || 0);
+                const paidView = t.order.rollupPaid != null ? t.order.rollupPaid : (t.order.paidTotal || 0);
+                const remaining = Math.max(0, Math.round((totalView - paidView) * 100) / 100);
                 card.appendChild(el('div', 'amount', money(remaining)));
-                if (t.order.paidTotal > 0) {
-                    card.appendChild(el('div', 'partial-badge', 'مدفوع ' + money(t.order.paidTotal) + ' · ' + F.number(t.order.paymentCount || 1) + ' دفعة'));
+                if (t.order.subCount) {
+                    card.appendChild(el('div', 'partial-badge', F.number(t.order.subCount) + ' أوردر فرعي' + (t.order.subsOpen ? (' · ' + F.number(t.order.subsOpen) + ' مفتوح') : '')));
+                }
+                if (paidView > 0) {
+                    card.appendChild(el('div', 'partial-badge', 'مدفوع ' + money(paidView) + ' · ' + F.number(t.order.paymentCount || 1) + ' دفعة'));
                 }
                 const tm = el('div', 'timer', 'من ' + elapsed(t.order.openedAt));
                 tm.dataset.open = t.order.openedAt;
@@ -152,16 +157,51 @@
         state.order = order;
         state.activeCategory = state.activeCategory || (state.categories[0] && state.categories[0].id);
         setTimeout(() => { renderLoyalty(); }, 0);
-        $('#orderTitle').textContent = order.tableId != null ? ('طاولة ' + order.tableId) : (order.type === 'delivery' ? 'دليفري' : 'تيك أواي');
+        const baseTitle = order.tableId != null ? ('طاولة ' + order.tableId) : (order.type === 'delivery' ? 'دليفري' : 'تيك أواي');
+        $('#orderTitle').textContent = order.parentId ? (baseTitle + ' · ' + (order.label || 'فرعي')) : baseTitle;
         $('#cartTable').textContent = order.orderNumber;
         state.discountDirty = false;
         renderProducts();
         renderPopular();
         renderCart();
+        await renderSubOrders(order);
         document.body.classList.add('order-open');
         const bar = $('#cartBar');
         if (bar) bar.classList.add('show');
         showScreen('screen-order');
+    }
+
+
+    /** صندوق الأوردرات الفرعية: كل فرعي بإجماليه وحالته، والطاولة بتتجمع منهم. */
+    async function renderSubOrders(order) {
+        const box = $('#subOrdersBox');
+        if (!box) return;
+        if (!order || (order.type !== 'dine-in' && order.tableId == null)) { box.hidden = true; return; }
+        const masterId = order.parentId || order.id;
+        let r;
+        try { r = await S.order.rollup(masterId); } catch (e) { box.hidden = true; return; }
+        if (!r) { box.hidden = true; return; }
+        box.hidden = false;
+        $('#subOrdersTotal').textContent = 'إجمالي الطاولة ' + money(r.grandTotal) + (r.openSubs ? (' · ' + F.number(r.openSubs) + ' مفتوح') : '');
+        const list = $('#subOrdersList');
+        list.textContent = '';
+        const ownRow = el('div', 'sub-row' + (order.parentId ? '' : ' active'));
+        ownRow.appendChild(el('span', 'strong', 'الأساسي ' + (r.parentNumber || '')));
+        ownRow.appendChild(el('span', 'muted', money(r.ownTotal) + (r.ownPaid > 0 ? (' · مدفوع ' + money(r.ownPaid)) : '')));
+        ownRow.onclick = () => loadOrder(masterId);
+        list.appendChild(ownRow);
+        (r.subs || []).forEach((sub) => {
+            const row = el('div', 'sub-row' + (sub.id === order.id ? ' active' : ''));
+            row.appendChild(el('span', 'strong', sub.label || sub.orderNumber));
+            const state = sub.status === 'open'
+                ? (sub.paidTotal > 0 ? ('مدفوع ' + money(sub.paidTotal) + ' · متبقي ' + money(sub.remaining)) : 'مفتوح')
+                : (sub.status === 'settled' ? 'مدفوع' : sub.status === 'refunded' ? 'مسترجع' : sub.status);
+            row.appendChild(el('span', sub.status === 'open' ? 'muted' : 'ok', money(sub.total) + ' · ' + state));
+            row.onclick = () => loadOrder(sub.id);
+            list.appendChild(row);
+        });
+        const addBtn = $('#btnAddSubOrder');
+        if (addBtn) addBtn.hidden = !!order.parentId || order.status !== 'open';
     }
 
     // ================== المنيو ==================
@@ -1948,6 +1988,18 @@
 
         $('#searchBox').oninput = (e) => { state.search = e.target.value; renderProducts(); };
         $('#btnPay').onclick = openPay;
+        const addSub = $('#btnAddSubOrder');
+        if (addSub) {
+            addSub.onclick = async () => {
+                try {
+                    const parentId = state.order && (state.order.parentId || state.order.id);
+                    if (!parentId) return;
+                    const sub = await S.order.createSubOrder(parentId, null);
+                    toast('اتعمل ' + (sub.label || 'أوردر فرعي') + ' — ضيف أصنافه واقفله لوحده', 'ok');
+                    await loadOrder(sub.id);
+                } catch (e) { toast(e.message || 'تعذر إنشاء أوردر فرعي', 'error'); }
+            };
+        }
         const lp = $('#loyaltyPhone');
         if (lp) lp.onchange = async () => {
             try {
