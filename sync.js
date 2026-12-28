@@ -196,13 +196,16 @@
         try {
             await migrateOnce();
             const p = await pushOnce();
-            const q = await pullOnce();
+            // نزول بيانات السحابة بيتم بس لما المدير يفعّله صراحةً —
+            // أول مزامنة بعد الربط رفع بس، فمفيش حاجة من السحابة تلمس بياناته المحلية
+            const q = (c.pullEnabled === false) ? { pulled: 0, conflicts: [] } : await pullOnce();
             const c2 = await cfg();
             c2.lastSyncAt = new Date().toISOString();
             await saveCfg(c2);
             lastError = null;
             updatePill('synced', c2.lastSyncAt);
             const allConflicts = (p.conflicts || []).concat(q.conflicts || []);
+            if (allConflicts.length) await logConflicts(allConflicts);
             if (allConflicts.length && typeof global.LuccaApp !== 'undefined') {
                 global.LuccaApp.onSyncConflict && global.LuccaApp.onSyncConflict(allConflicts);
             }
@@ -270,6 +273,74 @@
         return { applied: applied, received: received };
     }
 
+    // ---------- الربط الآمن (نسخة احتياطية ← ربط ← رفع بس) ----------
+    async function logConflicts(rows) {
+        try {
+            const prev = (await Repo.getSetting('syncConflicts', [])) || [];
+            const stamped = rows.map((r) => Object.assign({ at: new Date().toISOString() }, r));
+            const next = stamped.concat(prev).slice(0, 50);
+            await Repo.setSetting('syncConflicts', next);
+        } catch (e) { /* السجل مش حرج */ }
+    }
+
+    async function conflictLog() { return (await Repo.getSetting('syncConflicts', [])) || []; }
+
+    /** حالة المزامنة للعرض: مربوط ولا لأ، وكام صف مستني. */
+    async function status() {
+        const c = await cfg();
+        let pending = 0;
+        try { pending = (await Repo.pendingOutbox(100000)).length; } catch (e) { pending = 0; }
+        return {
+            connected: !!c,
+            restaurantName: c ? c.restaurantName : '',
+            restaurantCode: c ? c.restaurantCode : '',
+            lastSyncAt: c ? c.lastSyncAt : null,
+            pullEnabled: c ? c.pullEnabled !== false : false,
+            pending: pending,
+            lastError: lastError,
+            busy: busy
+        };
+    }
+
+    /**
+     * ربط الجهاز بالسحابة. بيرجع بعد ما الجلسة تتفتح.
+     * pullEnabled = false دايمًا هنا: أول مزامنة رفع بس.
+     */
+    async function connect(creds) {
+        if (await cfg()) return { already: true };
+        const data = await join(creds);
+        const c = await cfg();
+        c.pullEnabled = false;
+        c.connectedAt = new Date().toISOString();
+        await saveCfg(c);
+        return data;
+    }
+
+    /** رفع كل اللي على الجهاز — دفعات لحد ما الطابور يفضى. */
+    async function uploadAll() {
+        if (!(await cfg())) throw new Error('الجهاز مش مربوط بالسحابة');
+        await migrateOnce();
+        let pushed = 0;
+        for (let i = 0; i < 40; i += 1) {
+            const r = await pushOnce();
+            pushed += r.pushed || 0;
+            if (!r.pushed) break;
+        }
+        const c = await cfg();
+        c.lastSyncAt = new Date().toISOString();
+        await saveCfg(c);
+        return { pushed: pushed };
+    }
+
+    /** تفعيل نزول بيانات السحابة — خطوة منفصلة بيدوسها المدير. */
+    async function enablePull() {
+        const c = await cfg();
+        if (!c) throw new Error('الجهاز مش مربوط بالسحابة');
+        c.pullEnabled = true;
+        await saveCfg(c);
+        return syncNow('enable-pull');
+    }
+
     function start() {
         if (timer) clearInterval(timer);
         syncNow('start');
@@ -288,6 +359,7 @@
 
     global.LuccaSync = {
         setup, join, login, setManagerCredentials, syncNow, restoreAll, ai, start, stop, devices, revoke, users,
+        connect, uploadAll, enablePull, status, conflictLog,
         config: cfg, updatePill,
         _sign: hmac,   // للاختبارات: نفس دالة التوقيع المستخدمة في كل طلب
         state: () => ({ busy: busy, lastError: lastError })

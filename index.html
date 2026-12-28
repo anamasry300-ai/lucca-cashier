@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.20.0">
+<link rel="stylesheet" href="app.css?v=2.21.0">
 </head>
 <body>
 
@@ -402,12 +402,31 @@
             <p class="muted" id="deviceInfo"></p>
         </div>
 
-        <div class="card">
-            <h2>المزامنة بين الأجهزة (اختياري)</h2>
-            <label>عنوان السيرفر
-                <input type="url" id="syncEndpoint" placeholder="https://…" dir="ltr">
-            </label>
-            <p class="muted">سيبها فاضية لو مش محتاج. الجهاز بيشتغل كامل من غيرها، والطلبات بتتسجل محلياً في كل الأحوال.</p>
+        <div class="card" id="syncCard">
+            <h2>المزامنة مع السحابة</h2>
+            <div id="syncState">
+                <p class="muted" id="syncStateText">—</p>
+                <div id="syncConnectForm">
+                    <label>يوزر المدير
+                        <input type="text" id="syncUsername" autocomplete="username" dir="ltr">
+                    </label>
+                    <label>باسورد المدير
+                        <input type="password" id="syncPassword" autocomplete="current-password" dir="ltr">
+                    </label>
+                    <div class="row-actions">
+                        <button class="btn" id="btnSyncConnect" type="button">🔗 ربط الجهاز بالسحابة</button>
+                    </div>
+                    <p class="muted">قبل الربط بننزّل نسخة احتياطية كاملة من كل بيانات الجهاز تلقائيًا. أول مزامنة بترفع بس — مفيش أي حاجة من السحابة بتنزل على الجهاز غير لما تطلبها بنفسك.</p>
+                </div>
+                <div id="syncConnected" hidden>
+                    <div class="row-actions">
+                        <button class="btn ghost" id="btnSyncUpload" type="button">⬆️ ارفع بيانات الجهاز</button>
+                        <button class="btn ghost" id="btnSyncPull" type="button">⬇️ نزّل بيانات السحابة</button>
+                        <button class="btn ghost" id="btnSyncRefresh" type="button">🔄 تحديث الحالة</button>
+                    </div>
+                    <div id="syncConflictsList"></div>
+                </div>
+            </div>
         </div>
 
         <div class="card">
@@ -614,17 +633,17 @@
 <div id="toast" class="toast" hidden></div>
 <div id="luccaPrintStage" class="lucca-print-stage" aria-hidden="true"></div>
 
-<script src="format.js?v=2.20.0"></script>
-<script src="menu.js?v=2.20.0"></script>
-<script src="db.js?v=2.20.0"></script>
-<script src="auth.js?v=2.20.0"></script>
-<script src="services.js?v=2.20.0"></script>
-<script src="printer.js?v=2.20.0"></script>
-<script src="stock.js?v=2.20.0"></script>
-<script src="batman.js?v=2.20.0"></script>
-<script src="sync.js?v=2.20.0"></script>
-<script src="vendor/qrcode.js?v=2.20.0"></script>
-<script src="receipt.js?v=2.20.0"></script>
-<script src="app.js?v=2.20.0"></script>
+<script src="format.js?v=2.21.0"></script>
+<script src="menu.js?v=2.21.0"></script>
+<script src="db.js?v=2.21.0"></script>
+<script src="auth.js?v=2.21.0"></script>
+<script src="services.js?v=2.21.0"></script>
+<script src="printer.js?v=2.21.0"></script>
+<script src="stock.js?v=2.21.0"></script>
+<script src="batman.js?v=2.21.0"></script>
+<script src="sync.js?v=2.21.0"></script>
+<script src="vendor/qrcode.js?v=2.21.0"></script>
+<script src="receipt.js?v=2.21.0"></script>
+<script src="app.js?v=2.21.0"></script>
 </body>
 </html>

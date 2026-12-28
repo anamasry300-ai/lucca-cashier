@@ -10,7 +10,7 @@
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
     // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
-    const APP_VERSION = '2.20.0';
+    const APP_VERSION = '2.21.0';
 
     const state = {
         tables: [],
@@ -1527,7 +1527,6 @@
             $('#receiptLanguage').value = document.documentElement.lang.startsWith('en') ? 'en' : 'ar';
             state.printerWidth = await S.settings.get('printerWidth', 80);
             $('#cashierName').value = await S.settings.get('cashierName', '');
-            $('#syncEndpoint').value = await S.settings.get('syncEndpoint', '');
             $('#printerWidth').value = String(state.printerWidth);
             $('#receiptPaper').value = Number(state.printerWidth) === 58 ? '58' : '80';
             $('#deviceInfo').textContent = 'معرّف الجهاز: ' + await S.settings.deviceId();
@@ -1958,7 +1957,7 @@
         const epc = $('#editPayCancel'); if (epc) epc.onclick = () => { $('#editPayModal').hidden = true; };
         const eps = $('#editPaySave'); if (eps) eps.onclick = saveEditPay;
         $('#btnReportBack').onclick = () => showScreen('screen-tables');
-        $('#btnSettings').onclick = async () => { showScreen('screen-settings'); await renderStatus(); await renderUpdate(); await renderDevices(); };
+        $('#btnSettings').onclick = async () => { showScreen('screen-settings'); await renderStatus(); await renderUpdate(); await renderSyncCard(); await renderDevices(); };
         $('#btnCheckUpdate').onclick = async () => {
             const latest = await latestVersion();
             if (!latest) { toast('مش قادر أتحقق من التحديث دلوقتي — اتأكد من النت', 'error'); return; }
@@ -2127,6 +2126,32 @@
         $('#btnExportCsv').onclick = exportCsv;
         $('#btnExportJson').onclick = exportJson;
         $('#btnBackup').onclick = exportJson;
+        const syncConnectBtn = $('#btnSyncConnect');
+        if (syncConnectBtn) syncConnectBtn.onclick = doSyncConnect;
+        const syncUploadBtn = $('#btnSyncUpload');
+        if (syncUploadBtn) syncUploadBtn.onclick = async () => {
+            try {
+                syncUploadBtn.disabled = true;
+                const up = await window.LuccaSync.uploadAll();
+                toast('اترفع ' + F.number(up.pushed || 0) + ' صف', 'ok');
+            } catch (e) { toast(e.message || 'تعذر الرفع', 'error'); }
+            finally { syncUploadBtn.disabled = false; await renderSyncCard(); }
+        };
+        const syncPullBtn = $('#btnSyncPull');
+        if (syncPullBtn) syncPullBtn.onclick = async () => {
+            if (!confirm('نزول بيانات السحابة على الجهاز؟ بننزّل نسخة احتياطية الأول.')) return;
+            try {
+                syncPullBtn.disabled = true;
+                await exportJson();
+                const r = await window.LuccaSync.enablePull();
+                toast('تم تفعيل النزول — اتطبّق ' + F.number((r && r.pulled) || 0) + ' تغيير من السحابة', 'ok');
+                await renderSyncCard();
+                await renderTables();
+            } catch (e) { toast(e.message || 'تعذر النزول', 'error'); }
+            finally { syncPullBtn.disabled = false; }
+        };
+        const syncRefreshBtn = $('#btnSyncRefresh');
+        if (syncRefreshBtn) syncRefreshBtn.onclick = () => renderSyncCard();
         $('#btnLockdown').onclick = async () => {
             if (!confirm('قفل البرنامج فوراً؟ كل الشاشات هتتقفل والفتح بكود مدير بس.')) return;
             await activateLockdown('من قائمة المدير');
@@ -2147,7 +2172,6 @@
             } catch (err) { toast('فشل الاستعادة: ' + err.message, 'error'); }
         };
         $('#cashierName').onchange = (e) => S.settings.set('cashierName', e.target.value);
-        $('#syncEndpoint').onchange = (e) => S.settings.set('syncEndpoint', e.target.value);
         $('#printerWidth').onchange = async (e) => { state.printerWidth = e.target.value; await S.settings.set('printerWidth', e.target.value); };
         const bds = $('#businessDayStart');
         const bdsInfo = $('#businessDayInfo');
@@ -2249,6 +2273,79 @@
 
 
     // ================= الأجهزة والمزامنة =================
+    /** حالة الربط بالسحابة + الربط الآمن (نسخة احتياطية ← ربط ← رفع بس). */
+    async function renderSyncCard() {
+        const text = $('#syncStateText');
+        const form = $('#syncConnectForm');
+        const connected = $('#syncConnected');
+        if (!text || !form || !connected) return;
+        let st;
+        try { st = await window.LuccaSync.status(); } catch (e) { st = { connected: false }; }
+        if (!st.connected) {
+            form.hidden = false;
+            connected.hidden = true;
+            text.textContent = 'الجهاز مش مربوط بالسحابة — البيانات محلية على الجهاز بس.';
+            return;
+        }
+        form.hidden = true;
+        connected.hidden = false;
+        const bits = [];
+        bits.push('مربوط' + (st.restaurantName ? (' — ' + st.restaurantName) : ''));
+        if (st.restaurantCode) bits.push('كود المطعم ' + st.restaurantCode);
+        bits.push(st.lastSyncAt ? ('آخر مزامنة ' + displayStamp(st.lastSyncAt)) : 'لسه مزامنة أولى');
+        bits.push(st.pending ? (F.number(st.pending) + ' صف مستني الرفع') : 'مفيش صفوف مستنية');
+        bits.push(st.pullEnabled ? 'نزول السحابة مفعّل' : 'نزول السحابة مقفول (رفع بس)');
+        if (st.lastError) bits.push('آخر خطأ: ' + st.lastError);
+        text.textContent = bits.join(' · ');
+
+        const list = $('#syncConflictsList');
+        if (list) {
+            list.textContent = '';
+            let log = [];
+            try { log = await window.LuccaSync.conflictLog(); } catch (e) { log = []; }
+            if (log.length) {
+                list.appendChild(el('p', 'muted', 'آخر تعارضات المزامنة:'));
+                log.slice(0, 10).forEach((c) => {
+                    const row = el('div', 'list-row');
+                    row.appendChild(el('span', 'muted', displayStamp(c.at)));
+                    row.appendChild(el('span', null, c.type === 'table_merged'
+                        ? ('طاولة ' + c.tableId + ': اتدمجت في أوردر واحد (' + F.number(c.moved || 0) + ' بند)')
+                        : ('طاولة ' + c.tableId + ': تعارض')));
+                    list.appendChild(row);
+                });
+            }
+        }
+    }
+
+    async function doSyncConnect() {
+        const btn = $('#btnSyncConnect');
+        const username = ($('#syncUsername').value || '').trim();
+        const password = $('#syncPassword').value;
+        if (!username || !password) { toast('اكتب يوزر وباسورد المدير', 'error'); return; }
+        btn.disabled = true;
+        try {
+            // 1) نسخة احتياطية إجبارية الأول — مفيش ربط من غيرها
+            toast('بننزّل نسخة احتياطية كاملة قبل الربط…', 'ok');
+            await exportJson();
+            // 2) الربط
+            const res = await window.LuccaSync.connect({ username: username, password: password, deviceName: (await S.settings.get('cashierName', '')) || 'كاشير المحل' });
+            $('#syncPassword').value = '';
+            // 3) رفع بس (من غير نزول)
+            toast('اتربط ✓ — بنرفع بيانات الجهاز…', 'ok');
+            const up = await window.LuccaSync.uploadAll();
+            window.LuccaSync.start();
+            toast('تم الربط ✓ — اترفع ' + F.number(up.pushed || 0) + ' صف للسحابة. مفيش أي حاجة نزلت على الجهاز', 'ok');
+            await renderSyncCard();
+            await renderDevices();
+        } catch (e) {
+            toast(e.message || 'تعذر الربط بالسحابة', 'error');
+            await renderSyncCard();
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+
     async function renderDevices() {
         const info = $('#syncInfo');
         const list = $('#devicesList');

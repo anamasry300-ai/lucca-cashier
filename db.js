@@ -233,7 +233,6 @@
                 footer: 'شكرًا لزيارتكم — هنستناكم تاني',
                 currency: 'ج.م',
                 printerWidth: 80,
-                syncEndpoint: ''
             };
             Object.keys(defaults).forEach((k) => s.settings.put({ key: k, value: defaults[k] }));
         });
