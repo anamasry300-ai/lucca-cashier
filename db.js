@@ -1529,7 +1529,7 @@
         });
     }
 
-    async function applyRemote(entity, payload, op) {
+    async function applyRemote(entity, payload, op, opts) {
         const store = REMOTE_STORES[entity];
         if (!store || !payload || !payload.id || (entity === 'payments' && !payload.orderId)) return { applied: false, reason: 'unknown' };
         if (entity === 'ingredients') return applyRemoteIngredient(payload);
@@ -1548,6 +1548,11 @@
         return run(related ? ['orders', 'payments'] : [store], 'readwrite', async (s) => {
             const cur = await reqToPromise(s[store].get(payload.id));
             if (entity === 'payments' && cur) return { applied: false, reason: 'exists' };
+            // أول نزول على جهاز فيه بيانات: بنضيف اللي مش موجود بس، ومبنستبدلش أي صف محلي
+            if (opts && opts.noOverwrite && cur) {
+                if (related) await reconcilePaymentOrder(s, entity === 'payments' ? payload.orderId : payload.id);
+                return { applied: false, reason: 'kept-local' };
+            }
             const incomingAt = payload.updatedAt || payload.at || payload.settledAt || payload.openedAt || '';
             const curAt = cur ? (cur.updatedAt || cur.at || cur.settledAt || cur.openedAt || '') : '';
             if (!cur || String(incomingAt) >= String(curAt)) {

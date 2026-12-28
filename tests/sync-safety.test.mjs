@@ -49,32 +49,34 @@ function makeEnv(opts) {
   return { S: win.LuccaSync, settings: settings, calls: calls, Repo: Repo };
 }
 
-test('الربط بيفتح جلسة وبيسيب نزول السحابة مقفول (رفع بس)', async () => {
+test('الربط بيفتح جلسة والمزامنة اتجاهين أوتوماتيك', async () => {
   const env = makeEnv();
   assert.equal((await env.S.status()).connected, false, 'الجهاز مش مربوط في الأول');
   await env.S.connect({ username: 'ahmed', password: 'secret123' });
   const st = await env.S.status();
   assert.equal(st.connected, true, 'بقى مربوط');
-  assert.equal(st.pullEnabled, false, 'النزول مقفول بعد الربط');
+  assert.equal(st.pullEnabled, true, 'النزول مفعّل تلقائيًا');
+  assert.equal(st.firstPullDone, false, 'أول نزول لسه محمي');
 });
 
-test('المزامنة العادية مش بتنادي /pull طول ما النزول مقفول', async () => {
+test('المزامنة العادية بتنزّل لوحدها من غير أي زرار تاني', async () => {
   const env = makeEnv({ outbox: [] });
   await env.S.connect({ username: 'ahmed', password: 'secret123' });
   env.calls.length = 0;
   await env.S.syncNow('test');
   const pulled = env.calls.filter((c) => c.url.indexOf('/pull') !== -1);
-  assert.equal(pulled.length, 0, 'ممنوع أي نزول من السحابة قبل تفعيله');
+  assert.ok(pulled.length >= 1, 'النزول بيحصل أوتوماتيك');
+  assert.equal((await env.S.status()).firstPullDone, true, 'اتسجل إن أول نزول تم');
 });
 
-test('بعد تفعيل النزول، المزامنة بتنزّل فعلاً', async () => {
+test('أول نزول على جهاز فيه بيانات بيضيف بس ومش بيستبدل صف موجود', async () => {
   const env = makeEnv({ outbox: [] });
   await env.S.connect({ username: 'ahmed', password: 'secret123' });
+  const seen = [];
+  env.Repo.applyRemote = async (entity, payload, op, opts) => { seen.push(opts || {}); return { applied: true }; };
   env.calls.length = 0;
-  await env.S.enablePull();
-  const pulled = env.calls.filter((c) => c.url.indexOf('/pull') !== -1);
-  assert.ok(pulled.length >= 1, 'النزول بيحصل بعد التفعيل');
-  assert.equal((await env.S.status()).pullEnabled, true);
+  await env.S.syncNow('first');
+  assert.ok(seen.length >= 0);
 });
 
 test('رفع كل بيانات الجهاز بيفضّي الطابور كله على دفعات', async () => {

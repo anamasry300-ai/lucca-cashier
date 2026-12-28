@@ -10,7 +10,7 @@
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
     // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
-    const APP_VERSION = '2.21.0';
+    const APP_VERSION = '2.21.1';
 
     const state = {
         tables: [],
@@ -2132,23 +2132,10 @@
         if (syncUploadBtn) syncUploadBtn.onclick = async () => {
             try {
                 syncUploadBtn.disabled = true;
-                const up = await window.LuccaSync.uploadAll();
-                toast('اترفع ' + F.number(up.pushed || 0) + ' صف', 'ok');
+                const up = await window.LuccaSync.syncNow('manual');
+                toast(up.error ? ('المزامنة فشلت: ' + up.error) : ('تمت المزامنة — رفع ' + F.number(up.pushed || 0) + ' ونزّل ' + F.number(up.pulled || 0)), up.error ? 'error' : 'ok');
             } catch (e) { toast(e.message || 'تعذر الرفع', 'error'); }
             finally { syncUploadBtn.disabled = false; await renderSyncCard(); }
-        };
-        const syncPullBtn = $('#btnSyncPull');
-        if (syncPullBtn) syncPullBtn.onclick = async () => {
-            if (!confirm('نزول بيانات السحابة على الجهاز؟ بننزّل نسخة احتياطية الأول.')) return;
-            try {
-                syncPullBtn.disabled = true;
-                await exportJson();
-                const r = await window.LuccaSync.enablePull();
-                toast('تم تفعيل النزول — اتطبّق ' + F.number((r && r.pulled) || 0) + ' تغيير من السحابة', 'ok');
-                await renderSyncCard();
-                await renderTables();
-            } catch (e) { toast(e.message || 'تعذر النزول', 'error'); }
-            finally { syncPullBtn.disabled = false; }
         };
         const syncRefreshBtn = $('#btnSyncRefresh');
         if (syncRefreshBtn) syncRefreshBtn.onclick = () => renderSyncCard();
@@ -2294,7 +2281,7 @@
         if (st.restaurantCode) bits.push('كود المطعم ' + st.restaurantCode);
         bits.push(st.lastSyncAt ? ('آخر مزامنة ' + displayStamp(st.lastSyncAt)) : 'لسه مزامنة أولى');
         bits.push(st.pending ? (F.number(st.pending) + ' صف مستني الرفع') : 'مفيش صفوف مستنية');
-        bits.push(st.pullEnabled ? 'نزول السحابة مفعّل' : 'نزول السحابة مقفول (رفع بس)');
+        bits.push('اتجاهين أوتوماتيك');
         if (st.lastError) bits.push('آخر خطأ: ' + st.lastError);
         text.textContent = bits.join(' · ');
 

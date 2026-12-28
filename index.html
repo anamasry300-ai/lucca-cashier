@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.21.0">
+<link rel="stylesheet" href="app.css?v=2.21.1">
 </head>
 <body>
 
@@ -416,14 +416,14 @@
                     <div class="row-actions">
                         <button class="btn" id="btnSyncConnect" type="button">🔗 ربط الجهاز بالسحابة</button>
                     </div>
-                    <p class="muted">قبل الربط بننزّل نسخة احتياطية كاملة من كل بيانات الجهاز تلقائيًا. أول مزامنة بترفع بس — مفيش أي حاجة من السحابة بتنزل على الجهاز غير لما تطلبها بنفسك.</p>
+                    <p class="muted">قبل الربط بننزّل نسخة احتياطية كاملة من كل بيانات الجهاز تلقائيًا، وبعدها المزامنة بترفع وتنزّل لوحدها.</p>
                 </div>
                 <div id="syncConnected" hidden>
                     <div class="row-actions">
-                        <button class="btn ghost" id="btnSyncUpload" type="button">⬆️ ارفع بيانات الجهاز</button>
-                        <button class="btn ghost" id="btnSyncPull" type="button">⬇️ نزّل بيانات السحابة</button>
-                        <button class="btn ghost" id="btnSyncRefresh" type="button">🔄 تحديث الحالة</button>
+                        <button class="btn ghost" id="btnSyncUpload" type="button">🔄 مزامنة الآن</button>
+                        <button class="btn ghost" id="btnSyncRefresh" type="button">تحديث الحالة</button>
                     </div>
+                    <p class="muted">المزامنة اتجاهين أوتوماتيك — بترفع وتنزّل لوحدها كل شوية. أول مزامنة على جهاز فيه بيانات بتضيف اللي مش موجود بس ومش بتستبدل حاجة.</p>
                     <div id="syncConflictsList"></div>
                 </div>
             </div>
@@ -633,17 +633,17 @@
 <div id="toast" class="toast" hidden></div>
 <div id="luccaPrintStage" class="lucca-print-stage" aria-hidden="true"></div>
 
-<script src="format.js?v=2.21.0"></script>
-<script src="menu.js?v=2.21.0"></script>
-<script src="db.js?v=2.21.0"></script>
-<script src="auth.js?v=2.21.0"></script>
-<script src="services.js?v=2.21.0"></script>
-<script src="printer.js?v=2.21.0"></script>
-<script src="stock.js?v=2.21.0"></script>
-<script src="batman.js?v=2.21.0"></script>
-<script src="sync.js?v=2.21.0"></script>
-<script src="vendor/qrcode.js?v=2.21.0"></script>
-<script src="receipt.js?v=2.21.0"></script>
-<script src="app.js?v=2.21.0"></script>
+<script src="format.js?v=2.21.1"></script>
+<script src="menu.js?v=2.21.1"></script>
+<script src="db.js?v=2.21.1"></script>
+<script src="auth.js?v=2.21.1"></script>
+<script src="services.js?v=2.21.1"></script>
+<script src="printer.js?v=2.21.1"></script>
+<script src="stock.js?v=2.21.1"></script>
+<script src="batman.js?v=2.21.1"></script>
+<script src="sync.js?v=2.21.1"></script>
+<script src="vendor/qrcode.js?v=2.21.1"></script>
+<script src="receipt.js?v=2.21.1"></script>
+<script src="app.js?v=2.21.1"></script>
 </body>
 </html>

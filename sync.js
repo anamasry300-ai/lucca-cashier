@@ -130,7 +130,7 @@
         return { pushed: rows.length, conflicts: res.conflicts || [] };
     }
 
-    async function pullOnce() {
+    async function pullOnce(opts) {
         const c = await cfg();
         if (!c) return { pulled: 0 };
         const res = await call('/pull?since=' + (c.lastSeq || 0));
@@ -150,7 +150,7 @@
                 pendingMerges.push({ tableId: payload.tableId, orderId: payload.id, openedAt: payload.openedAt });
             }
 
-            const r = await Repo.applyRemote(ch.entity, payload, ch.op);
+            const r = await Repo.applyRemote(ch.entity, payload, ch.op, opts);
             if (r && r.applied) applied += 1;
         }
 
@@ -196,9 +196,15 @@
         try {
             await migrateOnce();
             const p = await pushOnce();
-            // نزول بيانات السحابة بيتم بس لما المدير يفعّله صراحةً —
-            // أول مزامنة بعد الربط رفع بس، فمفيش حاجة من السحابة تلمس بياناته المحلية
-            const q = (c.pullEnabled === false) ? { pulled: 0, conflicts: [] } : await pullOnce();
+            // اتجاهين أوتوماتيك: بنرفع وبعدين بننزّل.
+            // أول نزول على جهاز فيه بيانات بيكون "إضافة بس" — مش بيستبدل أي صف محلي.
+            const firstPull = !c.firstPullDone;
+            const q = await pullOnce(firstPull ? { noOverwrite: true } : null);
+            if (firstPull) {
+                const cc = await cfg();
+                cc.firstPullDone = true;
+                await saveCfg(cc);
+            }
             const c2 = await cfg();
             c2.lastSyncAt = new Date().toISOString();
             await saveCfg(c2);
@@ -295,7 +301,8 @@
             restaurantName: c ? c.restaurantName : '',
             restaurantCode: c ? c.restaurantCode : '',
             lastSyncAt: c ? c.lastSyncAt : null,
-            pullEnabled: c ? c.pullEnabled !== false : false,
+            pullEnabled: true,
+            firstPullDone: c ? c.firstPullDone === true : false,
             pending: pending,
             lastError: lastError,
             busy: busy
@@ -310,7 +317,8 @@
         if (await cfg()) return { already: true };
         const data = await join(creds);
         const c = await cfg();
-        c.pullEnabled = false;
+        c.pullEnabled = true;          // اتجاهين أوتوماتيك من أول لحظة
+        c.firstPullDone = false;       // أول نزول = إضافة بس (حماية لبيانات الجهاز)
         c.connectedAt = new Date().toISOString();
         await saveCfg(c);
         return data;
@@ -333,12 +341,10 @@
     }
 
     /** تفعيل نزول بيانات السحابة — خطوة منفصلة بيدوسها المدير. */
+    /** متبقية للتوافق: النزول بقى أوتوماتيك، فدي مجرد مزامنة فورية. */
     async function enablePull() {
-        const c = await cfg();
-        if (!c) throw new Error('الجهاز مش مربوط بالسحابة');
-        c.pullEnabled = true;
-        await saveCfg(c);
-        return syncNow('enable-pull');
+        if (!(await cfg())) throw new Error('الجهاز مش مربوط بالسحابة');
+        return syncNow('manual');
     }
 
     function start() {
