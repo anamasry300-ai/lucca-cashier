@@ -10,7 +10,7 @@
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
     // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
-    const APP_VERSION = '2.23.4';
+    const APP_VERSION = '2.23.5';
 
     const state = {
         tables: [],
@@ -1708,7 +1708,8 @@
                 if (loginMode === 'manager') {
                     await joinFromServer({ username: ($('#loginUsername').value || '').trim(), password: $('#loginPassword').value });
                 } else {
-                    await joinFromServer({ name: name, pin: $('#loginPin').value });
+                    const rc = ($('#loginRestCode') && $('#loginRestCode').value || '').trim();
+                    await joinFromServer({ name: name, pin: $('#loginPin').value, restaurantCode: rc || undefined });
                 }
             }
             if (loginMode === 'manager') {
@@ -1736,6 +1737,11 @@
             else if (count >= 5) { lockedUntil = Date.now() + 60 * 1000; msg = 'محاولات كتير غلط — استنى دقيقة وجرب تاني'; }
             await S.security.setFail({ count: count, lockedUntil: lockedUntil, name: name, at: new Date().toISOString() });
             await S.security.audit('auth.login.fail', { name: name, attempt: count, locked: lockedUntil > 0 });
+            if (String(e && e.code) === 'ambiguous_restaurant' || /أكتر من محل/.test(String(msg))) {
+                const box = $('#loginRestBox');
+                if (box) box.hidden = false;
+                msg = 'الاسم ده موجود في أكتر من محل — اكتب كود المحل تحت';
+            }
             toast(msg, 'error');
         }
     }

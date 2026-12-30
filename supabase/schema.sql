@@ -228,6 +228,25 @@ create index if not exists push_subs_rest on push_subs (restaurant_id);
 alter table notifications enable row level security;
 alter table push_subs enable row level security;
 
+
+-- ---------- staff sign-in: name + personal code, scoped to one restaurant ----------
+-- A staff member may exist in more than one restaurant with the same first name,
+-- so this returns every candidate and the API decides: one match signs in, two
+-- ask for the shop code. Never guess which restaurant a person belongs to.
+create or replace function find_user_change_multi(p_name text)
+returns jsonb language sql security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'restaurant_id', restaurant_id, 'entity_id', entity_id, 'payload', payload, 'op', op, 'seq', seq)), '[]'::jsonb)
+  from (
+    select distinct on (restaurant_id, entity_id) restaurant_id, entity_id, payload, op, seq
+    from changes
+    where entity = 'users' and (payload->>'name') = p_name
+    order by restaurant_id, entity_id, seq desc
+  ) t;
+$$;
+revoke all on function find_user_change_multi(text) from public, anon, authenticated;
+grant execute on function find_user_change_multi(text) to service_role;
+
 -- functions are for the API only
 revoke all on function setup_restaurant(text,text,text,text,text,text,text,text,text,text,text) from public, anon, authenticated;
 revoke all on function join_device(text,text,text,text) from public, anon, authenticated;
