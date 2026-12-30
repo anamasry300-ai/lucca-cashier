@@ -9,6 +9,8 @@
     const S = window.LuccaServices;  // الخدمات — كل قواعد العمل والتحقق هنا
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
+    // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
+    const APP_VERSION = '2.21.1';
 
     const state = {
         tables: [],
@@ -29,7 +31,17 @@
         if (text != null) n.textContent = text;
         return n;
     };
-    const money = (n) => (Number(n) || 0).toFixed(0) + ' ' + CURRENCY;
+    const F = window.LuccaFormat;
+    const money = (n) => F.money(n);
+
+    function displayStamp(value) {
+        const outer = el('bdi');
+        outer.dir = 'ltr';
+        const day = F.day(value), time = F.time(value);
+        if (day) outer.append(el('span', 'stamp-part', day));
+        if (time) outer.append(day ? ' · ' : '', el('span', 'stamp-part', time));
+        return outer;
+    }
 
     /** الوقت اللي فات من فتح الطاولة — زي فوديكس. */
     function elapsed(iso) {
@@ -41,7 +53,7 @@
 
     function toast(msg, kind) {
         const t = $('#toast');
-        t.textContent = msg;
+        t.textContent = F.digits(msg);
         t.className = 'toast' + (kind ? ' ' + kind : '');
         t.hidden = false;
         clearTimeout(toast._t);
@@ -68,17 +80,22 @@
         state.tables.filter((t) => t.active).forEach((t) => {
             const card = el('button', 'table-card ' + (t.order ? 'busy' : 'free'));
             card.type = 'button';
-            card.appendChild(el('div', 'num', String(t.number)));
+            card.appendChild(el('div', 'num', F.number(t.number)));
             card.appendChild(el('div', 'zone', t.zone));
             if (t.order) {
                 const st = el('div', 'state');
                 st.appendChild(el('span', 'dot'));
                 st.appendChild(document.createTextNode('مشغولة'));
                 card.appendChild(st);
-                const remaining = Math.max(0, Math.round(((t.order.total || 0) - (t.order.paidTotal || 0)) * 100) / 100);
+                const totalView = t.order.rollupTotal != null ? t.order.rollupTotal : (t.order.total || 0);
+                const paidView = t.order.rollupPaid != null ? t.order.rollupPaid : (t.order.paidTotal || 0);
+                const remaining = Math.max(0, Math.round((totalView - paidView) * 100) / 100);
                 card.appendChild(el('div', 'amount', money(remaining)));
-                if (t.order.paidTotal > 0) {
-                    card.appendChild(el('div', 'partial-badge', 'مدفوع ' + money(t.order.paidTotal) + ' · ' + (t.order.paymentCount || 1) + ' دفعة'));
+                if (t.order.subCount) {
+                    card.appendChild(el('div', 'partial-badge', F.number(t.order.subCount) + ' أوردر فرعي' + (t.order.subsOpen ? (' · ' + F.number(t.order.subsOpen) + ' مفتوح') : '')));
+                }
+                if (paidView > 0) {
+                    card.appendChild(el('div', 'partial-badge', 'مدفوع ' + money(paidView) + ' · ' + F.number(t.order.paymentCount || 1) + ' دفعة'));
                 }
                 const tm = el('div', 'timer', 'من ' + elapsed(t.order.openedAt));
                 tm.dataset.open = t.order.openedAt;
@@ -139,16 +156,52 @@
         if (order.status !== 'open') { toast('الطلب مش مفتوح للتحصيل', 'error'); await renderTables(); return; }
         state.order = order;
         state.activeCategory = state.activeCategory || (state.categories[0] && state.categories[0].id);
-        $('#orderTitle').textContent = order.tableId != null ? ('طاولة ' + order.tableId) : (order.type === 'delivery' ? 'دليفري' : 'تيك أواي');
+        setTimeout(() => { renderLoyalty(); }, 0);
+        const baseTitle = order.tableId != null ? ('طاولة ' + order.tableId) : (order.type === 'delivery' ? 'دليفري' : 'تيك أواي');
+        $('#orderTitle').textContent = order.parentId ? (baseTitle + ' · ' + (order.label || 'فرعي')) : baseTitle;
         $('#cartTable').textContent = order.orderNumber;
-        $('#discountInput').value = order.discount || 0;
+        state.discountDirty = false;
         renderProducts();
         renderPopular();
         renderCart();
+        await renderSubOrders(order);
         document.body.classList.add('order-open');
         const bar = $('#cartBar');
         if (bar) bar.classList.add('show');
         showScreen('screen-order');
+    }
+
+
+    /** صندوق الأوردرات الفرعية: كل فرعي بإجماليه وحالته، والطاولة بتتجمع منهم. */
+    async function renderSubOrders(order) {
+        const box = $('#subOrdersBox');
+        if (!box) return;
+        if (!order || (order.type !== 'dine-in' && order.tableId == null)) { box.hidden = true; return; }
+        const masterId = order.parentId || order.id;
+        let r;
+        try { r = await S.order.rollup(masterId); } catch (e) { box.hidden = true; return; }
+        if (!r) { box.hidden = true; return; }
+        box.hidden = false;
+        $('#subOrdersTotal').textContent = 'إجمالي الطاولة ' + money(r.grandTotal) + (r.openSubs ? (' · ' + F.number(r.openSubs) + ' مفتوح') : '');
+        const list = $('#subOrdersList');
+        list.textContent = '';
+        const ownRow = el('div', 'sub-row' + (order.parentId ? '' : ' active'));
+        ownRow.appendChild(el('span', 'strong', 'الأساسي ' + (r.parentNumber || '')));
+        ownRow.appendChild(el('span', 'muted', money(r.ownTotal) + (r.ownPaid > 0 ? (' · مدفوع ' + money(r.ownPaid)) : '')));
+        ownRow.onclick = () => loadOrder(masterId);
+        list.appendChild(ownRow);
+        (r.subs || []).forEach((sub) => {
+            const row = el('div', 'sub-row' + (sub.id === order.id ? ' active' : ''));
+            row.appendChild(el('span', 'strong', sub.label || sub.orderNumber));
+            const state = sub.status === 'open'
+                ? (sub.paidTotal > 0 ? ('مدفوع ' + money(sub.paidTotal) + ' · متبقي ' + money(sub.remaining)) : 'مفتوح')
+                : (sub.status === 'settled' ? 'مدفوع' : sub.status === 'refunded' ? 'مسترجع' : sub.status);
+            row.appendChild(el('span', sub.status === 'open' ? 'muted' : 'ok', money(sub.total) + ' · ' + state));
+            row.onclick = () => loadOrder(sub.id);
+            list.appendChild(row);
+        });
+        const addBtn = $('#btnAddSubOrder');
+        if (addBtn) addBtn.hidden = !!order.parentId || order.status !== 'open';
     }
 
     // ================== المنيو ==================
@@ -156,9 +209,22 @@
         const wrap = $('#catTabs');
         wrap.innerHTML = '';
         state.categories.forEach((c) => {
-            const b = el('button', 'cat-tab' + (state.activeCategory === c.id ? ' active' : ''), (c.icon || '') + ' ' + c.title);
+            const b = el('button', 'cat-tab' + (state.activeCategory === c.id ? ' active' : ''));
             b.type = 'button';
-            b.onclick = () => { state.activeCategory = c.id; renderCategories(); renderProducts(); };
+            b.title = c.title;
+            b.appendChild(el('span', 'cat-icon', c.icon || '•'));
+            b.appendChild(el('span', 'cat-name', c.title));
+            b.onclick = () => {
+                state.activeCategory = c.id;
+                state.search = '';
+                const sb = $('#searchBox');
+                if (sb) sb.value = '';
+                renderCategories();
+                renderProducts();
+                const grid = $('#productsGrid');
+                if (grid) grid.scrollTop = 0;
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            };
             wrap.appendChild(b);
         });
     }
@@ -280,6 +346,62 @@
     }
 
     // ================== السلة ==================
+
+    // ================= برنامج الولاء في شاشة الطلب =================
+    async function renderLoyalty() {
+        const box = $('#loyaltyBox');
+        if (!box || !state.order) return;
+        const phoneInput = $('#loyaltyPhone');
+        const stateEl = $('#loyaltyState');
+        const freeBox = $('#loyaltyFree');
+        const order = state.order;
+        if (document.activeElement !== phoneInput) phoneInput.value = order.customerPhone || '';
+        if (!order.customerPhone) {
+            stateEl.textContent = 'مفيش رقم';
+            freeBox.hidden = true;
+            return;
+        }
+        const st = await S.loyalty.status(order.customerPhone);
+        if (!st.valid) { stateEl.textContent = 'رقم غلط'; freeBox.hidden = true; return; }
+        stateEl.textContent = st.stamps + '/' + (st.target - 1) + ' ختم';
+        if (st.free && !order.freeRedeemedAt) {
+            freeBox.hidden = false;
+            const sel = $('#loyaltyFreeItem');
+            const items = order.items || [];
+            sel.innerHTML = '';
+            (items || []).forEach((it) => {
+                const o = document.createElement('option');
+                o.value = it.id;
+                o.dataset.price = it.price;
+                o.dataset.name = it.name;
+                o.textContent = it.name + ' — ' + money(it.price);
+                sel.appendChild(o);
+            });
+        } else {
+            freeBox.hidden = true;
+        }
+    }
+
+    async function applyLoyaltyFree() {
+        try {
+            if (!state.order) return;
+            const sel = $('#loyaltyFreeItem');
+            const opt = sel && sel.selectedOptions && sel.selectedOptions[0];
+            if (!opt) { toast('اختار الصنف المجاني', 'error'); return; }
+            const price = Number(opt.dataset.price || 0);
+            await S.loyalty.redeem(state.order.id, opt.value);
+            const di = $('#discountInput');
+            if (di) {
+                di.value = String(price);
+                di.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            state.order = await DB.getOrder(state.order.id);
+            toast('اتحسب "' + opt.dataset.name + '" مجانًا 🎁', 'ok');
+            renderCart();
+            await renderLoyalty();
+        } catch (e) { toast(e.message || 'تعذر تطبيق المجاني', 'error'); }
+    }
+
     function renderCart() {
         const wrap = $('#cartItems');
         wrap.innerHTML = '';
@@ -289,6 +411,7 @@
         $('#cartCount').textContent = items.reduce((s, i) => s + i.qty, 0) + ' صنف';
         $('#cartSubtotal').textContent = money(order.subtotal);
         $('#cartTotal').textContent = money(order.total);
+        renderDiscountControls(order);
         const barCount = $('#cartBarCount');
         const barTotal = $('#cartBarTotal');
         if (barCount) barCount.textContent = items.reduce((s2, i) => s2 + i.qty, 0) + ' صنف';
@@ -311,7 +434,14 @@
             const row = el('div', 'cart-item');
             const left = el('div');
             left.appendChild(el('div', 'name', it.name));
-            left.appendChild(el('div', 'price', money(it.price) + ' × ' + it.qty));
+            const line = Math.round((Number(it.price) || 0) * (Number(it.qty) || 0) * 100) / 100;
+            const itemDisc = Math.min(Number(it.discount) || 0, line);
+            const priceText = money(it.price) + ' × ' + it.qty + (itemDisc > 0 ? (' − خصم ' + money(itemDisc)) : '');
+            left.appendChild(el('div', 'price', priceText));
+            const discBtn = el('button', 'item-discount', it.discountValue ? ('٪ ' + F.number(it.discountValue) + (it.discountType === 'percent' ? '٪' : '')) : '٪ خصم');
+            discBtn.type = 'button';
+            discBtn.onclick = () => openItemDiscount(it);
+            left.appendChild(discBtn);
             const qty = el('div', 'qty');
             const minus = el('button', null, '−');
             minus.type = 'button';
@@ -335,6 +465,115 @@
         });
     }
 
+    // ================== الخصم ==================
+    function discountUnitLabel(type) { return type === 'percent' ? '٪' : 'ج.م'; }
+
+    function renderDiscountControls(order) {
+        const input = $('#discountInput');
+        const unit = $('#discountUnit');
+        if (!input || !unit) return;
+        const type = order.discountType === 'percent' ? 'percent' : 'amount';
+        if (document.activeElement !== input) {
+            input.value = String(order.discountValue != null ? order.discountValue : (order.discount || 0));
+        }
+        unit.textContent = discountUnitLabel(type);
+        unit.classList.toggle('percent', type === 'percent');
+        const hint = $('#discountHint');
+        if (!hint) return;
+        const parts = [];
+        if (type === 'percent' && Number(order.discount) > 0) parts.push('الخصم = ' + money(order.discount));
+        if (Number(order.itemDiscount) > 0) parts.push('خصم الأصناف ' + money(order.itemDiscount));
+        if (Number(order.grossSubtotal || 0) > Number(order.subtotal || 0)) parts.push('قبل خصم الأصناف ' + money(order.grossSubtotal));
+        hint.hidden = !parts.length;
+        hint.textContent = parts.join(' · ');
+    }
+
+    let discountTimer = null;
+    let discountChain = Promise.resolve();
+
+    /** يطبّق الخصم المكتوب فورًا (مع تأخير بسيط) وبيرجع وعد يخلص لما الحفظ يخلص. */
+    function applyDiscountNow() {
+        if (!state.order) return Promise.resolve();
+        const raw = S.num.parse($('#discountInput').value || 0) || 0;
+        const type = state.order.discountType === 'percent' ? 'percent' : 'amount';
+        discountChain = discountChain.then(async () => {
+            try {
+                await S.order.setDiscount(state.order.id, { type: type, value: raw });
+                state.order = await DB.getOrder(state.order.id);
+                renderCart();
+            } catch (err) {
+                toast(err.message || 'الخصم مش صالح', 'error');
+                const fresh = await DB.getOrder(state.order.id);
+                state.order = fresh;
+                renderCart();
+            }
+        });
+        return discountChain;
+    }
+
+    function scheduleDiscount() {
+        clearTimeout(discountTimer);
+        discountTimer = setTimeout(() => { applyDiscountNow(); }, 350);
+    }
+
+    async function flushDiscount() {
+        clearTimeout(discountTimer);
+        if (state.discountDirty) {
+            state.discountDirty = false;
+            await applyDiscountNow();
+        }
+        await discountChain;
+    }
+
+    function toggleDiscountUnit() {
+        if (!state.order) return;
+        const next = state.order.discountType === 'percent' ? 'amount' : 'percent';
+        state.order = Object.assign({}, state.order, { discountType: next });
+        renderDiscountControls(state.order);
+        state.discountDirty = true;
+        scheduleDiscount();
+    }
+
+    // ================== خصم الصنف ==================
+    function openItemDiscount(item) {
+        if (!state.order) return;
+        state.itemDiscount = {
+            itemId: item.id,
+            type: item.discountType === 'percent' ? 'percent' : 'amount',
+            value: Number(item.discountValue != null ? item.discountValue : (item.discount || 0)) || 0
+        };
+        const line = Math.round((Number(item.price) || 0) * (Number(item.qty) || 0) * 100) / 100;
+        $('#itemDiscountName').textContent = item.name + ' · ' + money(line);
+        $('#itemDiscountInput').value = String(state.itemDiscount.value);
+        $('#itemDiscountUnit').textContent = discountUnitLabel(state.itemDiscount.type);
+        $('#itemDiscountHint').textContent = '';
+        $('#itemDiscountModal').hidden = false;
+    }
+
+    function itemDiscountHintText() {
+        const st = state.itemDiscount;
+        if (!st) return '';
+        const order = state.order;
+        const item = order && (order.items || []).find((x) => x.id === st.itemId);
+        if (!item) return '';
+        const line = Math.round((Number(item.price) || 0) * (Number(item.qty) || 0) * 100) / 100;
+        const raw = st.type === 'percent' ? (line * Math.min(st.value, 100)) / 100 : st.value;
+        const amount = Math.round(Math.min(Math.max(0, raw), line) * 100) / 100;
+        return 'الخصم = ' + money(amount) + ' · بعد الخصم ' + money(Math.round((line - amount) * 100) / 100);
+    }
+
+    async function saveItemDiscount(value) {
+        const st = state.itemDiscount;
+        if (!st || !state.order) return;
+        try {
+            await S.order.setItemDiscount(state.order.id, st.itemId, { type: st.type, value: value });
+            state.order = await DB.getOrder(state.order.id);
+            renderCart();
+            $('#itemDiscountModal').hidden = true;
+            toast('تم تطبيق خصم الصنف', 'ok');
+        } catch (err) { toast(err.message || 'الخصم مش صالح', 'error'); }
+    }
+
     // ================== الدفع ==================
     function payRemaining() {
         const o = state.order;
@@ -342,7 +581,8 @@
         return Math.max(0, Math.round(((o.total || 0) - (o.paidTotal || 0)) * 100) / 100);
     }
 
-    function openPay() {
+    async function openPay() {
+        await flushDiscount();
         const order = state.order;
         if (!order) return;
         if (!(order.items || []).length) { toast('ضيف أصناف الأول', 'error'); return; }
@@ -357,7 +597,10 @@
             paidLine.hidden = true;
         }
         $('#payAmount').value = String(remaining);
-        $('#payRemaining').textContent = 'المتبقي بعد الدفعة: ' + money(remaining);
+        $('#payAmount').disabled = !(remaining > 0);
+        $('#payRemaining').textContent = remaining > 0
+            ? ('المتبقي بعد الدفعة: ' + money(remaining))
+            : 'الإجمالي صفر (خصم كامل) — هيتقفل من غير تحصيل';
         $('#cashRow').hidden = true;
         $('#cashReceived').value = '';
         $('#changeDue').textContent = 'الباقي: 0 ' + CURRENCY;
@@ -381,8 +624,9 @@
         $('#payRemaining').className = 'pay-note';
         const btn = $('#payConfirm');
         if (state.pay.method) {
-            btn.textContent = rest > 0 ? 'تسجيل دفعة جزئية' : 'تأكيد الدفع';
-            btn.disabled = !(amount > 0);
+            const freeOrder = remaining <= 0 && Number(state.order.total || 0) <= 0;
+            btn.textContent = freeOrder ? 'تقفيل الطلب (خصم كامل)' : (rest > 0 ? 'تسجيل دفعة جزئية' : 'تأكيد الدفع');
+            btn.disabled = !(amount > 0) && !freeOrder;
         }
         if (state.pay.method === 'cash') {
             if (!state.pay.receivedTouched) {
@@ -425,9 +669,11 @@
         btn.disabled = true;
         btn.textContent = 'جاري التسجيل…';
         try {
-            const amount = S.num.parse($('#payAmount').value || 0);
-            const received = method === 'cash' ? S.num.parse($('#cashReceived').value || amount) : null;
+            const freeOrder = payRemaining() <= 0 && Number(state.order && state.order.total || 0) <= 0;
+            const amount = freeOrder ? 0 : S.num.parse($('#payAmount').value || 0);
+            const received = (method === 'cash' && !freeOrder) ? S.num.parse($('#cashReceived').value || amount) : null;
             const result = await S.order.pay(orderId, method, amount, received);
+            if (result.settled) { try { await S.loyalty.onSettled(orderId); } catch (e) { /* مش حرج */ } }
             if (!result.settled) {
                 // دفعة جزئية: إيصال بالمدفوع والمتبقي، والطلب بيفضل مفتوح
                 $('#payModal').hidden = true;
@@ -467,39 +713,24 @@
     }
 
     // ================== الفاتورة ==================
-    function receiptHtml(result) {
-        const o = result.order;
-        const items = result.items || [];
-        const dt = new Date(o.settledAt || o.openedAt);
-        const time = dt.toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
-        const rows = items.map((i) => (
-            '<tr><td>' + esc(i.name) + '</td><td>' + i.qty + '</td><td>' + money(i.price * i.qty) + '</td></tr>'
-        )).join('');
-        const methodLabel = { cash: 'كاش', card: 'فيزا', transfer: 'تحويل' }[o.paymentMethod] || o.paymentMethod;
-        return '' +
-            '<h3>LUCCA</h3>' +
-            '<div class="center small">SPECIALTY COFFEE</div>' +
-            '<div class="center small">' + esc(state.cafeAddress || '') + '</div>' +
-            '<div class="center small">' + esc(state.cafePhone || '') + '</div>' +
-            '<hr>' +
-            '<div>فاتورة: ' + esc(o.orderNumber) + '</div>' +
-            '<div>' + esc(o.tableId != null ? ('طاولة ' + o.tableId) : (o.type === 'delivery' ? 'دليفري' : 'تيك أواي')) + '</div>' +
-            '<div>' + esc(time) + '</div>' +
-            '<hr>' +
-            '<table><tr><th>الصنف</th><th>كمية</th><th>مبلغ</th></tr>' + rows + '</table>' +
-            '<div class="totals">' +
-            '<div>المجموع: ' + money(o.subtotal) + '</div>' +
-            (o.discount ? '<div>خصم: ' + money(o.discount) + '</div>' : '') +
-            '<div>الإجمالي: ' + money(o.total) + '</div>' +
-            (result.settled === false
-                ? ('<div>مدفوع دلوقتي: ' + money(result.payment ? result.payment.amount : 0) + '</div>' +
-                   '<div>إجمالي المدفوع: ' + money(result.paidTotal || 0) + '</div>' +
-                   '<div class="strong">المتبقي: ' + money(result.remaining || 0) + '</div>')
-                : '') +
-            '<div>الدفع: ' + methodLabel + '</div>' +
-            (o.change ? '<div>الباقي: ' + money(o.change) + '</div>' : '') +
-            '</div>' +
-            '<hr><div class="center small">' + esc(state.cafeFooter || '') + '</div>';
+    function receiptProfile() {
+        const cfg = state.receiptProfile || {};
+        return { address: state.cafeAddress, phone: cfg.phone ?? state.cafePhone, footer: state.cafeFooter,
+            instagram: cfg.instagram, facebook: cfg.facebook };
+    }
+
+    function refreshReceipt() {
+        if (!state.lastReceipt) return;
+        $('#receiptPrint').innerHTML = window.LuccaReceipt.html(state.lastReceipt, receiptProfile(), $('#receiptLanguage').value);
+    }
+
+    async function previewOrderReceipt(id) {
+        try {
+            const [order, payments] = await Promise.all([S.order.get(id), S.order.payments(id)]);
+            if (!order || !(order.items || []).length) { toast('مفيش أصناف للطباعة', 'error'); return; }
+            toast('قصاصة الطلب = ورقة غير محاسبية فيها الأصناف بس، مش فاتورة', 'ok');
+            showReceipt({ order, items: order.items, payments });
+        } catch (e) { toast(e.message || 'تعذر فتح معاينة الطباعة', 'error'); }
     }
 
     function esc(s) {
@@ -507,10 +738,12 @@
     }
 
     function showReceipt(result) {
-        $('#receiptPrint').innerHTML = receiptHtml(result);
+        state.lastReceipt = result;
+        refreshReceipt();
         const refundBtn = $('#btnRefund');
         if (refundBtn) {
-            const canRefund = A.isManager() && result && result.order && (result.order.paidTotal || 0) > 0;
+            const supervisor = A.isSupervisor ? A.isSupervisor() : A.isManager();
+            const canRefund = supervisor && result && result.order && ['open','settled'].includes(result.order.status) && (result.order.paidTotal || 0) > 0;
             refundBtn.hidden = !canRefund;
         }
         $('#receiptModal').hidden = false;
@@ -543,6 +776,7 @@
             $('#receiptModal').hidden = true;
             await renderTables();
             toast(res.full ? ('تم استرداد ' + money(res.refunded) + ' وإرجاع المخزون ✓') : ('تم استرداد ' + money(res.refunded) + ' — المتبقي مدفوع ' + money(res.remainingPaid)), 'ok');
+            if (document.querySelector('#screen-report.active')) { try { await renderReport(); } catch (e) { /* مش حرج */ } }
         } catch (e) {
             toast(e.message || 'تعذر الاسترداد', 'error');
         } finally {
@@ -551,15 +785,63 @@
         }
     }
 
-    async function printReceipt() {
-        try {
-            window.print();
-            if (state.lastReceipt && state.lastReceipt.order) {
-                await S.order.markPrinted(state.lastReceipt.order.id);
-            }
-        } catch (e) {
-            toast('الطباعة مش متاحة دلوقتي — الفاتورة متسجلة، تقدر تطبعها بعدين', 'error');
+    function clearPrintStage() {
+        const stage = $('#luccaPrintStage');
+        stage.replaceChildren();
+        delete stage.dataset.paper;
+        $('#luccaPageStyle')?.remove();
+        document.body.classList.remove('lucca-printing');
+    }
+
+    function preparePrint(content, paper) {
+        clearPrintStage();
+        const stage = $('#luccaPrintStage');
+        stage.dataset.paper = paper;
+        stage.appendChild(content);
+        document.body.classList.add('lucca-printing');
+        const style = document.createElement('style');
+        style.id = 'luccaPageStyle';
+        if (paper === 'a4') style.textContent = '@page { size: A4; margin: 10mm; }';
+        else {
+            const mm = Math.ceil(stage.getBoundingClientRect().height * 25.4 / 96) + 7;
+            const w = paper === '58' ? 58 : 80;
+            style.textContent = '@page { size: ' + w + 'mm ' + Math.max(55, Math.min(mm, 900)) + 'mm; margin: 3mm 0; }';
         }
+        document.head.appendChild(style);
+    }
+
+    async function launchPrint(content, paper) {
+        try {
+            // Let the self-hosted face settle before measuring the roll or opening the dialog.
+            if (document.fonts) {
+                const fonts = ['400','600','700'].map(w => document.fonts.load(w + ' 11pt "Lucca Plex"', 'الطباعة 0123456789'));
+                await Promise.race([Promise.allSettled(fonts), new Promise(resolve => setTimeout(resolve, 700))]);
+            }
+            preparePrint(content, paper);
+            window.print();
+        } catch (e) {
+            clearPrintStage();
+            toast('تعذرت الطباعة. جرّب تاني من الفاتورة.', 'error');
+        }
+    }
+
+    function printReceipt() {
+        if (!$('#receiptPrint').firstElementChild) return;
+        launchPrint($('#receiptPrint').firstElementChild.cloneNode(true), $('#receiptPaper').value);
+    }
+
+    async function printDailyReport() {
+        try {
+            await renderReport();
+            const section = el('section', 'r-report');
+            section.dir = 'rtl';
+            section.appendChild(el('h1', null, 'LUCCA | تقرير اليوم'));
+            const report = $('#reportBody').cloneNode(true);
+            report.removeAttribute('id');
+            report.querySelectorAll('button').forEach(b => b.remove());
+            section.appendChild(report);
+            launchPrint(section, 'a4');
+        } catch (e) { toast('تعذرت طباعة التقرير: ' + e.message, 'error'); }
     }
 
     // ================== الطباعة الحرارية ==================
@@ -671,10 +953,155 @@
     }
 
     // ================== التقرير ==================
+
+    // ================= تعديل دفع أوردر مقفول =================
+    const METHOD_NAMES = { cash: 'كاش', card: 'فيزا', transfer: 'تحويل', instapay: 'إنستا باي' };
+    let editPayOrder = null;
+
+    async function openEditPay(orderId) {
+        try {
+            const order = await S.order.get(orderId);
+            const pays = await S.order.payments(orderId);
+            if (!pays.length) { toast('مفيش دفعات على الطلب ده', 'error'); return; }
+            editPayOrder = order;
+            $('#editPayTitle').textContent = 'تعديل دفع — ' + (order.orderNumber || order.id);
+            $('#editPayMeta').textContent = 'إجمالي ' + money(order.total) + ' · ' + pays.length + ' دفعة';
+            $('#editPayReason').value = '';
+            const box = $('#editPayRows');
+            box.innerHTML = '';
+            pays.forEach((p) => {
+                const row = document.createElement('div');
+                row.className = 'edit-pay-row';
+                const info = document.createElement('div');
+                info.innerHTML = '<div class="amt">' + money(p.amount) + '</div><div class="old">' + (METHOD_NAMES[p.method] || p.method) + '</div>';
+                const sel = document.createElement('select');
+                sel.dataset.paymentId = p.id;
+                sel.dataset.current = p.method;
+                Object.keys(METHOD_NAMES).forEach((m) => {
+                    const o = document.createElement('option');
+                    o.value = m;
+                    o.textContent = METHOD_NAMES[m];
+                    if (m === p.method) o.selected = true;
+                    sel.appendChild(o);
+                });
+                row.appendChild(info);
+                row.appendChild(sel);
+                box.appendChild(row);
+            });
+            $('#editPayModal').hidden = false;
+        } catch (e) { toast(e.message || 'تعذر فتح التعديل', 'error'); }
+    }
+
+    async function saveEditPay() {
+        try {
+            if (!editPayOrder) return;
+            const reason = $('#editPayReason').value || '';
+            const selects = Array.from(document.querySelectorAll('#editPayRows select'));
+            const changes = selects.filter((s2) => s2.value !== s2.dataset.current);
+            if (!changes.length) { toast('مفيش تغيير', 'error'); return; }
+            let done = 0;
+            for (const s2 of changes) {
+                await S.order.changePaymentMethod(s2.dataset.paymentId, s2.value, reason);
+                done += 1;
+            }
+            $('#editPayModal').hidden = true;
+            toast('اتعدّل ' + done + ' دفعة — اتسجل في تاريخ الطلب', 'ok');
+            await renderReport();
+        } catch (e) { toast(e.message || 'تعذر الحفظ', 'error'); }
+    }
+
+
+    /** استرداد من فاتورة مقفولة (مش بس بعد الدفع فورًا). */
+    async function openRefundFor(orderId) {
+        try {
+            const order = await S.order.get(orderId);
+            if (!order) { toast('الطلب غير موجود', 'error'); return; }
+            const paid = Math.max(0, Number(order.paidTotal) || 0);
+            if (!(paid > 0)) { toast('مفيش مبلغ مدفوع قابل للاسترداد', 'error'); return; }
+            const pays = await S.order.payments(orderId);
+            const last = pays.filter((p) => Number(p.amount) > 0).slice(-1)[0];
+            state.refund = { orderId: orderId, method: (last && last.method) || order.paymentMethod || 'cash' };
+            $('#refundMax').textContent = 'المدفوع القابل للاسترداد: ' + money(paid) + ' — ' + (order.orderNumber || order.id);
+            $('#refundAmount').value = String(paid);
+            $('#refundReason').value = '';
+            document.querySelectorAll('#refundMethods .pay-method').forEach((b) => {
+                b.classList.toggle('active', b.dataset.method === state.refund.method);
+            });
+            $('#refundModal').hidden = false;
+        } catch (e) { toast(e.message || 'تعذر فتح الاسترداد', 'error'); }
+    }
+
+
+    /** سجل الطلب: كل تعديل دفع وكل استرداد بالوقت والاسم. */
+    async function openOrderHistory(orderId) {
+        try {
+            const order = await S.order.get(orderId);
+            const rows = await S.order.history(orderId);
+            const host = $('#orderHistoryRows');
+            host.textContent = '';
+            $('#orderHistoryTitle').textContent = 'سجل الطلب ' + ((order && (order.orderNumber || order.id)) || '');
+            const parts = [];
+            if (order) {
+                parts.push('الإجمالي ' + money(order.total));
+                parts.push('مدفوع ' + money(order.paidTotal || 0));
+                if ((Number(order.refundedTotal) || 0) > 0) parts.push('مسترجع ' + money(order.refundedTotal));
+            }
+            $('#orderHistoryMeta').textContent = parts.join(' · ');
+            if (!rows.length) host.appendChild(el('p', 'muted', 'مفيش تعديلات على الطلب ده.'));
+            rows.slice().reverse().forEach((h) => {
+                const row = el('div', 'edit-pay-row');
+                const when = F.dateTime(h.at);
+                const what = h.action === 'refund'
+                    ? ('استرداد ' + money(h.amount || 0) + ' — ' + (METHOD_NAMES[h.method] || h.method || ''))
+                    : (h.action === 'payment.method'
+                        ? ('تعديل طريقة الدفع من ' + (METHOD_NAMES[h.from] || h.from) + ' إلى ' + (METHOD_NAMES[h.to] || h.to))
+                        : (h.action || 'تعديل'));
+                row.appendChild(el('div', 'strong', what));
+                row.appendChild(el('div', 'muted', when + (h.by ? (' · ' + h.by) : '') + (h.note ? (' · ' + h.note) : '')));
+                host.appendChild(row);
+            });
+            $('#orderHistoryModal').hidden = false;
+        } catch (e) { toast(e.message || 'تعذر فتح السجل', 'error'); }
+    }
+
+    async function renderSettledList(host) {
+        try {
+            const rows = await S.order.settled(15);
+            const card = el('div', 'list-card');
+            card.appendChild(el('h2', null, 'آخر الفواتير المقفولة — تعديل الدفع'));
+            if (!rows.length) card.appendChild(el('p', 'muted', 'مفيش فواتير مقفولة النهاردة.'));
+            rows.forEach((o) => {
+                const row = el('div', 'settled-row');
+                const left = el('div');
+                left.appendChild(el('div', 'strong', o.orderNumber || o.id));
+                left.appendChild(el('div', 'muted', money(o.total) + ' · ' + (o.tableId != null ? ('طاولة ' + o.tableId) : (o.type === 'delivery' ? 'دليفري' : 'تيك أواي'))));
+                row.appendChild(left);
+                const acts = el('div');
+                acts.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
+                const b = el('button', 'btn small ghost', '✏️ تعديل الدفع');
+                b.type = 'button';
+                b.onclick = () => openEditPay(o.id);
+                acts.appendChild(b);
+                const rb = el('button', 'btn small ghost', '↩️ استرداد');
+                rb.type = 'button';
+                rb.onclick = () => openRefundFor(o.id);
+                acts.appendChild(rb);
+                const hb = el('button', 'btn small ghost', '📜 السجل');
+                hb.type = 'button';
+                hb.onclick = () => openOrderHistory(o.id);
+                acts.appendChild(hb);
+                row.appendChild(acts);
+                card.appendChild(row);
+            });
+            host.appendChild(card);
+        } catch (e) { /* المشرف بس */ }
+    }
+
     async function renderReport() {
         const r = await S.report.today();
         const body = $('#reportBody');
         body.innerHTML = '';
+        setTimeout(() => { renderSettledList(body); }, 0);
 
         const kpis = el('div', 'kpis');
         const kpi = (label, value, extra) => {
@@ -684,12 +1111,23 @@
             if (extra) c.appendChild(el('div', 'muted', extra));
             return c;
         };
-        kpis.appendChild(kpi('إجمالي اليوم', money(r.total), r.day));
+        kpis.appendChild(kpi('إجمالي اليوم', money(r.total), businessDayLabel(r)));
         kpis.appendChild(kpi('كاش', money(r.byMethod.cash || 0)));
         kpis.appendChild(kpi('فيزا', money(r.byMethod.card || 0)));
         kpis.appendChild(kpi('تحويل', money(r.byMethod.transfer || 0)));
-        kpis.appendChild(kpi('عدد الفواتير', String(r.orderCount), r.paymentCount + ' عملية دفع'));
-        kpis.appendChild(kpi('طلبات لسه مفتوحة', String(r.openCount), r.voidCount ? (r.voidCount + ' ملغي') : ''));
+        kpis.appendChild(kpi('إنستا باي', money(r.byMethod.instapay || 0)));
+        kpis.appendChild(kpi('الخصومات', money(r.discountTotal || 0), r.grossTotal ? ('قبل الخصم ' + money(r.grossTotal)) : ''));
+        if (r.refundCount) {
+            const rm = Object.keys(r.refundsByMethod || {}).map((m) => (METHOD_NAMES[m] || m) + ' ' + money(r.refundsByMethod[m])).join(' · ');
+            kpis.appendChild(kpi('استردادات', money(r.refundTotal || 0), F.number(r.refundCount) + ' عملية' + (rm ? (' — ' + rm) : '')));
+        }
+        if (r.expensesCount) {
+            const exm = Object.keys(r.expensesByCategory || {}).map((k) => k + ' ' + money(r.expensesByCategory[k])).join(' · ');
+            kpis.appendChild(kpi('مصروفات اليوم', money(r.expensesTotal || 0), F.number(r.expensesCount) + ' مصروف' + (exm ? (' — ' + exm) : '')));
+            kpis.appendChild(kpi('الصافي بعد المصروفات', money(r.net || 0)));
+        }
+        kpis.appendChild(kpi('عدد الفواتير', F.number(r.orderCount), F.number(r.paymentCount) + ' عملية دفع'));
+        kpis.appendChild(kpi('طلبات لسه مفتوحة', F.number(r.openCount), r.voidCount ? (F.number(r.voidCount) + ' ملغي') : ''));
         body.appendChild(kpis);
 
         // الزيادة تحت المراجعة: دفعات فوق إجمالي الفاتورة
@@ -727,9 +1165,12 @@
             r.payments.forEach((p) => {
                 const row = el('div', 'list-row');
                 const label = { cash: 'كاش', card: 'فيزا', transfer: 'تحويل' }[p.method] || p.method;
-                const t = new Date(p.paidAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+                const t = el('bdi', 'stamp-part', F.time(p.paidAt));
+                t.dir = 'ltr';
                 const by = (p.receivedBy && p.receivedBy.name) ? (' · ' + p.receivedBy.name) : '';
-                row.appendChild(el('span', null, t + ' — ' + (p.orderNumber || '') + ' — ' + label + by));
+                const meta = el('span');
+                meta.append(t, ' | ', el('bdi', null, F.digits(p.orderNumber)), ' | ', label + by);
+                row.appendChild(meta);
                 row.appendChild(el('strong', null, money(p.amount)));
                 payCard.appendChild(row);
             });
@@ -743,7 +1184,7 @@
         } else {
             r.orders.slice(0, 60).forEach((o) => {
                 const row = el('div', 'list-row');
-                const st = o.status === 'settled' ? 'مدفوع' : o.status === 'void' ? 'ملغي' : 'مفتوح';
+                const st = o.status === 'settled' ? 'مدفوع' : o.status === 'void' ? 'ملغي' : o.status === 'refunded' ? 'مسترجع' : 'مفتوح';
                 const who = (o.settledBy && o.settledBy.name) ? (' · ' + o.settledBy.name) : ((o.openedBy && o.openedBy.name) ? (' · ' + o.openedBy.name) : '');
                 row.appendChild(el('span', null, o.orderNumber + ' — ' + (o.tableId != null ? ('طاولة ' + o.tableId) : o.type) + ' — ' + st + who));
                 const right = el('span');
@@ -753,11 +1194,8 @@
                     rp.type = 'button';
                     rp.title = 'إعادة طباعة';
                     rp.style.marginRight = '8px';
-                    rp.onclick = async () => {
-                        const full = await S.order.get(o.id);
-                        state.lastReceipt = { order: full, items: full.items };
-                        showReceipt(state.lastReceipt);
-                    };
+                    rp.setAttribute('aria-label', 'إعادة طباعة الفاتورة');
+                    rp.onclick = () => previewOrderReceipt(o.id);
                     right.appendChild(rp);
                 }
                 row.appendChild(right);
@@ -790,6 +1228,10 @@
 
     // ================== داشبورد المنيو ==================
     let menuEditingId = null;
+    let menuEditingProduct = null;
+    let menuTab = 'all';        // all = الأصناف المتاحة، paused = الموقوف
+    let undoState = null;       // { id, name, timer }
+    const UNDO_MS = 10000;
 
     async function renderMenuAdmin() {
         const cats = await S.menu.categories();
@@ -798,14 +1240,25 @@
         const catById = {};
         cats.forEach((c) => { catById[c.id] = c; });
 
+        const paused = products.filter((p) => p.active === false);
+        const selling = products.filter((p) => p.active !== false);
+        $('#menuTabAllCount').textContent = F.number(selling.length);
+        $('#menuTabPausedCount').textContent = F.number(paused.length);
+        ['all', 'paused'].forEach((tab) => {
+            const btn = $('#menuTab' + (tab === 'all' ? 'All' : 'Paused'));
+            const on = menuTab === tab;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+
         const list = $('#menuList');
         list.innerHTML = '';
-        const rows = products
+        const rows = (menuTab === 'paused' ? paused : selling)
             .filter((p) => !q || p.name.indexOf(q) !== -1)
             .sort((a, b) => (a.categoryId || '').localeCompare(b.categoryId || '') || (a.sort || 0) - (b.sort || 0));
 
         if (!rows.length) {
-            list.appendChild(el('p', 'muted', 'مفيش أصناف مطابقة.'));
+            list.appendChild(el('p', 'muted', menuTab === 'paused' ? 'مفيش أصناف موقوفة.' : 'مفيش أصناف مطابقة.'));
             return;
         }
         rows.forEach((p) => {
@@ -821,22 +1274,139 @@
             edit.type = 'button';
             edit.title = 'تعديل';
             edit.onclick = () => openProductModal(p);
-            const toggle = el('button', 'btn ghost small', p.active === false ? '↩️' : '⏸️');
-            toggle.type = 'button';
-            toggle.title = p.active === false ? 'إرجاع للبيع' : 'إيقاف البيع';
-            toggle.onclick = async () => {
-                try {
-                    await S.menu.setActive(p.id, p.active === false);
-                    await reloadMenu();
-                    await renderMenuAdmin();
-                    toast(p.active === false ? 'تم إرجاع الصنف للبيع' : 'تم إيقاف الصنف', 'ok');
-                } catch (e) { toast(e.message, 'error'); }
-            };
             acts.appendChild(edit);
-            acts.appendChild(toggle);
+
+            if (menuTab === 'paused') {
+                const back = el('button', 'btn ghost small', '↩️ إرجاع للبيع');
+                back.type = 'button';
+                back.title = 'إرجاع الصنف للبيع';
+                back.onclick = async () => {
+                    try {
+                        await S.menu.setActive(p.id, true);
+                        await reloadMenu();
+                        await renderMenuAdmin();
+                        toast('تم إرجاع الصنف للبيع', 'ok');
+                    } catch (e) { toast(e.message, 'error'); }
+                };
+                const purge = el('button', 'btn danger ghost small', '🗑️ حذف نهائي');
+                purge.type = 'button';
+                purge.title = 'حذف الصنف نهائي';
+                purge.onclick = async () => {
+                    const ok = await askConfirm('حذف نهائي', 'حذف «' + p.name + '» نهائي؟ مفيش تراجع بعد كده. الأوردرات القديمة هتفضل زي ما هي.', 'احذف نهائي');
+                    if (!ok) return;
+                    try {
+                        await S.menu.purge(p.id);
+                        await reloadMenu();
+                        await renderMenuAdmin();
+                        toast('تم حذف «' + p.name + '» نهائي', 'ok');
+                    } catch (e) { toast(e.message, 'error'); }
+                };
+                acts.appendChild(back);
+                acts.appendChild(purge);
+            } else {
+                const toggle = el('button', 'btn ghost small', '⏸️');
+                toggle.type = 'button';
+                toggle.title = 'إيقاف البيع';
+                toggle.onclick = async () => {
+                    try {
+                        await S.menu.setActive(p.id, false);
+                        await reloadMenu();
+                        await renderMenuAdmin();
+                        toast('تم إيقاف الصنف', 'ok');
+                    } catch (e) { toast(e.message, 'error'); }
+                };
+                acts.appendChild(toggle);
+            }
+
             row.appendChild(acts);
             list.appendChild(row);
         });
+    }
+
+    /** تأكيد بسيط بنفس شكل باقي المودالات — بيرجّع Promise<boolean>. */
+    function askConfirm(title, text, okLabel) {
+        return new Promise((resolve) => {
+            const modal = $('#confirmModal');
+            $('#confirmTitle').textContent = title;
+            $('#confirmText').textContent = text;
+            const ok = $('#confirmOk');
+            const cancel = $('#confirmCancel');
+            ok.textContent = okLabel || 'تأكيد';
+            const done = (v) => {
+                modal.hidden = true;
+                ok.onclick = null;
+                cancel.onclick = null;
+                modal.onclick = null;
+                resolve(v);
+            };
+            ok.onclick = () => done(true);
+            cancel.onclick = () => done(false);
+            modal.onclick = (e) => { if (e.target === modal) done(false); };
+            modal.hidden = false;
+        });
+    }
+
+    /** شريط التراجع: بيظهر ١٠ ثواني بعد الحذف، والضغط على «تراجع» بيرجّع الصنف. */
+    function showUndoBar(name, id) {
+        hideUndoBar();
+        const bar = $('#undoBar');
+        $('#undoText').textContent = 'تم حذف «' + name + '»';
+        bar.hidden = false;
+        let left = Math.round(UNDO_MS / 1000);
+        $('#undoCount').textContent = F.number(left) + ' ث';
+        const tick = setInterval(() => {
+            left -= 1;
+            $('#undoCount').textContent = F.number(Math.max(left, 0)) + ' ث';
+        }, 1000);
+        const timer = setTimeout(() => { hideUndoBar(); }, UNDO_MS);
+        undoState = { id: id, name: name, timer: timer, tick: tick };
+    }
+
+    function hideUndoBar() {
+        if (undoState) {
+            clearTimeout(undoState.timer);
+            clearInterval(undoState.tick);
+        }
+        undoState = null;
+        const bar = $('#undoBar');
+        if (bar) bar.hidden = true;
+    }
+
+    async function undoDelete() {
+        const st = undoState;
+        if (!st) return;
+        hideUndoBar();
+        try {
+            await S.menu.restore(st.id);
+            await reloadMenu();
+            await renderMenuAdmin();
+            toast('تم إرجاع «' + st.name + '» ✓', 'ok');
+        } catch (e) {
+            toast(e.message || 'تعذر التراجع', 'error');
+        }
+    }
+
+    /** حذف الصنف من نافذة التعديل — تأكيد بالاسم، وبعده شريط تراجع ١٠ ثواني. */
+    async function deleteProductFromModal() {
+        const p = menuEditingProduct;
+        if (!p) return;
+        const ok = await askConfirm(
+            'حذف صنف',
+            'متأكد إنك عايز تحذف «' + p.name + '»؟ هيختفي من الكاشير على كل الأجهزة. فيه 10 ثواني تراجع بعد الحذف.',
+            'احذف'
+        );
+        if (!ok) return;
+        try {
+            const gone = await S.menu.remove(p.id);
+            $('#productModal').hidden = true;
+            menuEditingId = null;
+            menuEditingProduct = null;
+            await reloadMenu();
+            await renderMenuAdmin();
+            showUndoBar(gone.name, gone.id);
+        } catch (e) {
+            toast(e.message || 'تعذر الحذف', 'error');
+        }
     }
 
     async function reloadMenu() {
@@ -848,10 +1418,12 @@
 
     function openProductModal(product) {
         menuEditingId = product ? product.id : null;
+        menuEditingProduct = product || null;
         $('#productModalTitle').textContent = product ? 'تعديل صنف' : 'صنف جديد';
         $('#prodName').value = product ? product.name : '';
         $('#prodPrice').value = product ? product.price : '';
         $('#prodActive').checked = product ? product.active !== false : true;
+        $('#prodDelete').hidden = !product;
         const sel = $('#prodCategory');
         sel.innerHTML = '';
         state.categories.forEach((c) => {
@@ -947,16 +1519,22 @@
             state.cafeAddress = await S.settings.get('address', '');
             state.cafePhone = await S.settings.get('phone', '');
             state.cafeFooter = await S.settings.get('footer', '');
+            state.receiptProfile = await S.settings.get('receiptProfile', {});
+            const profile = receiptProfile();
+            $('#receiptPhone').value = profile.phone || '';
+            $('#receiptInstagram').value = profile.instagram || '';
+            $('#receiptFacebook').value = profile.facebook || '';
+            $('#receiptLanguage').value = document.documentElement.lang.startsWith('en') ? 'en' : 'ar';
             state.printerWidth = await S.settings.get('printerWidth', 80);
             $('#cashierName').value = await S.settings.get('cashierName', '');
-            $('#syncEndpoint').value = await S.settings.get('syncEndpoint', '');
             $('#printerWidth').value = String(state.printerWidth);
+            $('#receiptPaper').value = Number(state.printerWidth) === 58 ? '58' : '80';
             $('#deviceInfo').textContent = 'معرّف الجهاز: ' + await S.settings.deviceId();
             await initPrinter();
             await renderTables();
             await S.backup.autoSnapshot();
             const snaps = await S.backup.snapshots();
-            $('#snapshotInfo').textContent = snaps.length ? ('آخر نسخة تلقائية: ' + snaps[0].id) : '';
+            $('#snapshotInfo').replaceChildren(...(snaps.length ? ['آخر نسخة تلقائية: ', displayStamp(snaps[0].at || snaps[0].id)] : []));
             showScreen('screen-tables');
         } catch (e) {
             toast('مشكلة في التشغيل: ' + (e.message || e), 'error');
@@ -964,15 +1542,37 @@
     }
 
     // ================== الدخول والصلاحيات ==================
+    let loginMode = 'employee';
+
+    function setLoginMode(mode) {
+        loginMode = mode === 'manager' ? 'manager' : 'employee';
+        const emp = $('#loginEmployeeBox');
+        const man = $('#loginManagerBox');
+        const tEmp = $('#tabEmployee');
+        const tMan = $('#tabManager');
+        if (emp) emp.hidden = loginMode !== 'employee';
+        if (man) man.hidden = loginMode !== 'manager';
+        if (tEmp) tEmp.classList.toggle('active', loginMode === 'employee');
+        if (tMan) tMan.classList.toggle('active', loginMode === 'manager');
+        const target = loginMode === 'manager' ? $('#loginUsername') : $('#loginName');
+        if (target) target.focus();
+    }
+
     function showAuth(mode, hint) {
         const screen = $('#authScreen');
         if (!screen) return;
         screen.hidden = false;
-        $('#authSetup').hidden = mode !== 'setup';
-        $('#authLogin').hidden = mode !== 'login';
-        $('#authHint').textContent = hint || '';
-        if (mode === 'setup') $('#setupName').focus();
-        if (mode === 'login') $('#loginName').focus();
+        const setup = $('#authSetup');
+        const login = $('#authLogin');
+        const migrate = $('#authMigrate');
+        if (setup) setup.hidden = mode !== 'setup';
+        if (login) login.hidden = mode !== 'login';
+        if (migrate) migrate.hidden = mode !== 'migrate';
+        const hintEl = $('#authHint');
+        if (hintEl) hintEl.textContent = hint || '';
+        if (mode === 'setup') { const n = $('#setupName'); if (n) n.focus(); }
+        if (mode === 'login') setLoginMode(loginMode);
+        if (mode === 'migrate') { const u = $('#migUsername'); if (u) u.focus(); }
     }
 
     function hideAuth() {
@@ -982,19 +1582,27 @@
 
     function applyRole() {
         const isManager = A.isManager();
-        ['#btnMenu', '#btnReport', '#btnSettings', '#btnUsers', '#btnStock', '#btnBatman'].forEach((sel) => {
+        const isSupervisor = A.isSupervisor ? A.isSupervisor() : isManager;
+        ['#btnMenu', '#btnUsers', '#btnStock', '#btnBatman', '#btnSettings'].forEach((sel) => {
             const b = $(sel);
             if (b) b.classList.toggle('role-hide', !isManager);
+        });
+        // التقرير والإلغاء والاسترداد للمشرف والمدير
+        ['#btnReport', '#btnVoidOrder', '#btnRefund'].forEach((sel) => {
+            const b = $(sel);
+            if (b) b.classList.toggle('role-hide', !isSupervisor);
         });
         const pill = $('#userPill');
         if (pill) {
             const u = A.currentUser();
-            pill.textContent = u ? (u.name + (isManager ? ' · مدير' : ' · كاشير')) : '—';
+            pill.textContent = u ? (u.name + ' · ' + roleLabel(u.role)) : '—';
         }
     }
 
     async function afterLogin(user) {
         if (window.LuccaSync) window.LuccaSync.start();
+        // صيانة يومية: تنضيف الأوردرات الفاضية القديمة (المدير بس، ومرة في اليوم)
+        try { await S.maintenance.cleanupEmptyOrders(); } catch (e) { /* مش حرج */ }
         hideAuth();
         applyRole();
         const idle = await S.settings.get('idleMinutes', A.DEFAULT_IDLE_MINUTES);
@@ -1008,16 +1616,17 @@
     async function doSetup() {
         const name = ($('#setupName').value || '').trim();
         const restName = ($('#setupRestaurant').value || '').trim();
-        const pin = $('#setupPin').value;
-        const pin2 = $('#setupPin2').value;
+        const username = ($('#setupUsername').value || '').trim();
+        const password = $('#setupPassword').value;
+        const password2 = $('#setupPassword2').value;
         if (!restName) { toast('اكتب اسم الكافيه', 'error'); return; }
-        if (pin !== pin2) { toast('الكودين مش زي بعض', 'error'); return; }
+        if (password !== password2) { toast('الباسوردين مش زي بعض', 'error'); return; }
         const btn = $('#btnSetup');
         btn.disabled = true;
         try {
             // الحساب بيترفع على السيرفر الأول — عشان يبقى معروف من أي جهاز
-            const res = await window.LuccaSync.setup({ restaurantName: restName, username: name, displayName: name, pin: pin });
-            const user = await A.createFirstManager({ name: name, pin: pin });
+            const res = await window.LuccaSync.setup({ restaurantName: restName, username: username, displayName: name, password: password });
+            const user = await A.createFirstManager({ name: name, username: username, password: password });
             await S.settings.set('restaurantName', restName);
             await afterLogin(user);
             window.LuccaSync.start();
@@ -1033,35 +1642,50 @@
         }
     }
 
-    async function doJoin() {
-        const code = ($('#joinCode').value || '').trim();
-        const name = ($('#joinName').value || '').trim();
-        const pin = ($('#joinPin').value || '').trim();
-        if (!code || !name || !pin) { toast('كمّل البيانات', 'error'); return; }
-        const btn = $('#btnJoin');
+    /** ترحيل حساب المدير القديم (كود) لباسورد — مرة واحدة، من غير فقدان بيانات. */
+    async function doMigrate() {
+        const username = ($('#migUsername').value || '').trim();
+        const password = $('#migPassword').value;
+        const password2 = $('#migPassword2').value;
+        if (password !== password2) { toast('الباسوردين مش زي بعض', 'error'); return; }
+        const btn = $('#btnMigrate');
         btn.disabled = true;
         try {
-            const res = await window.LuccaSync.join({ restaurantCode: code, username: name, pin: pin, deviceName: navigator.userAgent.indexOf('Mobile') !== -1 ? 'موبايل' : 'جهاز' });
-            if (!(await A.hasUsers())) {
-                const rec = await A.makePinRecord(pin);
-                await window.LuccaDB.saveUser({
-                    id: 'u-' + Date.now().toString(36),
-                    name: name,
-                    role: res.user.role || 'cashier',
-                    active: true,
-                    pin: rec,
-                    createdAt: new Date().toISOString()
-                });
-            }
-            const user = await A.login(name, pin);
+            const pending = await A.managerNeedsUpgrade();
+            if (!pending) { await bootAuth(); return; }
+            const user = await A.upgradeManagerToPassword({ userId: pending.id, username: username, password: password });
+            // بنبلّغ السيرفر باليوزر والباسورد الجديد (لو النت متاح)
+            try {
+                await window.LuccaSync.setManagerCredentials({ username: user.username, password: password });
+            } catch (e) { /* أوفلاين — هيتزامن بعدين */ }
+            toast('تم تحويل حسابك لباسورد ✓', 'ok');
             await afterLogin(user);
             window.LuccaSync.start();
-            toast('اتصل بالجهاز ✓ — هتزامن مع باقي الأجهزة', 'ok');
         } catch (e) {
-            toast(e.message || 'تعذر الانضمام', 'error');
-        } finally {
+            toast(e.message || 'تعذر التحويل', 'error');
             btn.disabled = false;
         }
+    }
+
+    /**
+     * جهاز جديد مفيهوش بيانات: بيسأل السيرفر يفتح جلسة.
+     * المدير بيوزر نيم + باسورد، والموظف باسمه + كوده — من غير كود مطعم.
+     */
+    async function joinFromServer(creds) {
+        const res = await window.LuccaSync.join(creds);
+        const rec = await A.makePinRecord(creds.password || creds.pin);
+        const existing = await window.LuccaDB.findUserByName(res.user.name || creds.name || creds.username);
+        await window.LuccaDB.saveUser({
+            id: existing ? existing.id : (res.user.id || ('u-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5))),
+            name: res.user.name || creds.name || creds.username,
+            username: res.user.username || (creds.username ? A.normalizeUsername(creds.username) : undefined),
+            role: res.user.role || 'cashier',
+            active: true,
+            pin: rec,
+            credential: creds.password ? 'password' : 'pin',
+            createdAt: (existing && existing.createdAt) || new Date().toISOString()
+        });
+        return res;
     }
 
     // ================= قفل المحاولات الفاشلة (محفوظ مش في الذاكرة) =================
@@ -1078,11 +1702,31 @@
             return;
         }
         try {
-            const user = await A.login(name, $('#loginPin').value);
-            $('#loginPin').value = '';
-            await S.security.setFail({ count: 0, lockedUntil: 0, name: name });
-            await S.security.audit('auth.login.ok', { name: name, role: user.role });
-            await afterLogin(user);
+            let user;
+            // جهاز جديد مفيهوش أي بيانات: بنفتح الجلسة من السيرفر
+            if (!(await A.hasUsers())) {
+                if (loginMode === 'manager') {
+                    await joinFromServer({ username: ($('#loginUsername').value || '').trim(), password: $('#loginPassword').value });
+                } else {
+                    await joinFromServer({ name: name, pin: $('#loginPin').value });
+                }
+            }
+            if (loginMode === 'manager') {
+                const username = ($('#loginUsername').value || '').trim();
+                const password = $('#loginPassword').value;
+                user = await A.loginManager(username, password);
+                $('#loginPassword').value = '';
+                await S.security.setFail({ count: 0, lockedUntil: 0, name: username });
+                await S.security.audit('auth.login.ok', { name: username, role: user.role });
+                await afterLogin(user);
+            } else {
+                const pin = $('#loginPin').value;
+                user = await A.login(name, pin);
+                $('#loginPin').value = '';
+                await S.security.setFail({ count: 0, lockedUntil: 0, name: name });
+                await S.security.audit('auth.login.ok', { name: name, role: user.role });
+                await afterLogin(user);
+            }
         } catch (e) {
             const prev = await failState();
             const count = (prev.count || 0) + 1;
@@ -1097,6 +1741,24 @@
     }
 
     // ================== المستخدمين ==================
+    function clockLabel(minutes) {
+        const m = Number(minutes) || 0;
+        const h24 = Math.floor(m / 60);
+        const mm = m % 60;
+        const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+        return h12 + (mm ? ':' + String(mm).padStart(2, '0') : '') + ' ' + (h24 < 12 ? 'ص' : 'م');
+    }
+
+    function businessDayLabel(report) {
+        const start = Number(report.businessStart != null ? report.businessStart : 60);
+        const end = start;
+        return 'يوم عمل ' + F.day(report.day) + ' · ' + clockLabel(start) + ' – ' + clockLabel(end);
+    }
+
+    function roleLabel(role) {
+        return role === 'manager' ? 'مدير' : role === 'supervisor' ? 'مشرف' : 'كاشير';
+    }
+
     async function renderUsers() {
         const list = $('#usersList');
         if (!list) return;
@@ -1107,7 +1769,7 @@
             const row = el('div', 'menu-row' + (u.active ? '' : ' off'));
             const info = el('div', 'info');
             info.appendChild(el('div', 'nm', u.name));
-            info.appendChild(el('div', 'meta', u.role === 'manager' ? 'مدير' : 'كاشير'));
+            info.appendChild(el('div', 'meta', roleLabel(u.role) + (u.active ? '' : ' · موقوف')));
             row.appendChild(info);
             const acts = el('div', 'acts');
             const toggle = el('button', 'btn ghost small', u.active ? '⏸️ إيقاف' : '↩️ تنشيط');
@@ -1116,7 +1778,35 @@
                 try { await S.users.setActive(u.id, !u.active); await renderUsers(); toast('تم التحديث', 'ok'); }
                 catch (e) { toast(e.message, 'error'); }
             };
+            const edit = el('button', 'btn ghost small', '✏️ تعديل');
+            edit.type = 'button';
+            edit.onclick = async () => {
+                const name = prompt('اسم المستخدم:', u.name);
+                if (name == null) return;
+                const role = prompt('الدور: cashier أو supervisor أو manager', u.role);
+                if (role == null) return;
+                try { await S.users.update(u.id, { name: name, role: String(role).trim() }); await renderUsers(); toast('تم التعديل', 'ok'); }
+                catch (e) { toast(e.message, 'error'); }
+            };
+            const pin = el('button', 'btn ghost small', '🔑 كود جديد');
+            pin.type = 'button';
+            pin.onclick = async () => {
+                const value = prompt('كود جديد للمستخدم ' + u.name + ' (٤–٨ أرقام):');
+                if (!value) return;
+                try { await S.users.resetPin(u.id, value); toast('تم تغيير الكود', 'ok'); }
+                catch (e) { toast(e.message, 'error'); }
+            };
+            const del = el('button', 'btn ghost small', '🗑️ حذف');
+            del.type = 'button';
+            del.onclick = async () => {
+                if (!confirm('حذف حساب ' + u.name + ' نهائيًا؟')) return;
+                try { await S.users.remove(u.id); await renderUsers(); toast('تم الحذف', 'ok'); }
+                catch (e) { toast(e.message, 'error'); }
+            };
+            acts.appendChild(edit);
+            acts.appendChild(pin);
             acts.appendChild(toggle);
+            acts.appendChild(del);
             row.appendChild(acts);
             list.appendChild(row);
         });
@@ -1180,9 +1870,12 @@
             await DB.seedIfEmpty(window.LUCCA_MENU || []);
 
             // بوابة الدخول: أول تشغيل = إنشاء مدير، بعدها جلسة محفوظة أو كود
-            if (!(await A.hasUsers())) { showAuth('setup'); return; }
+            // جهاز جديد: بيبدأ بشاشة دخول واحدة (البيانات بتيجي من السيرفر)
+            if (!(await A.hasUsers())) { showAuth('login', 'ادخل باسمك وكودك — أو يوزر المدير وباسورده'); return; }
             if (await S.security.isLockdown()) { showLockdown(); return; }
-            const resumed = A.resume();
+            const needsUpgrade = await A.managerNeedsUpgrade();
+            if (needsUpgrade) { showAuth('migrate'); return; }
+            const resumed = A.resumeVerified ? await A.resumeVerified() : A.resume();
             if (!resumed) { showAuth('login'); return; }
             hideAuth();
             applyRole();
@@ -1197,6 +1890,8 @@
             }
             window.addEventListener('online', () => { flushVoiceQueue(); });
             await startApp();
+            // نسخة تلقائية مرة كل يوم عمل (لو لسه مفيش نسخة النهاردة)
+            try { await S.backup.autoSnapshot(); } catch (e) { /* مش حرج */ }
             if (window.LuccaSync) window.LuccaSync.start();
             // نسخة أمان لو الداتابيز اتحدّثت من إصدار قديم + إفراغ طابور الصوت
             try {
@@ -1217,14 +1912,23 @@
         boot();
 
         $('#btnSetup').onclick = doSetup;
-        $('#btnJoin').onclick = doJoin;
-        $('#btnShowJoin').onclick = () => { $('#authSetup').hidden = true; $('#authJoin').hidden = false; };
-        $('#btnBackSetup').onclick = () => { $('#authJoin').hidden = true; $('#authSetup').hidden = false; };
+        const goSetup = $('#btnGoSetup');
+        if (goSetup) goSetup.onclick = () => showAuth('setup');
+        const btnMig = $('#btnMigrate');
+        if (btnMig) btnMig.onclick = doMigrate;
+        const tEmp = $('#tabEmployee');
+        const tMan = $('#tabManager');
+        if (tEmp) tEmp.onclick = () => setLoginMode('employee');
+        if (tMan) tMan.onclick = () => setLoginMode('manager');
         $('#btnLogin').onclick = doLogin;
         $('#loginPin').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
         $('#btnLogout').onclick = () => { A.logout(); state.order = null; $('#navManager').classList.remove('open'); showAuth('login', 'تم الخروج'); };
         const moreBtn = $('#btnMore');
         if (moreBtn) moreBtn.onclick = (e) => { e.stopPropagation(); $('#navManager').classList.toggle('open'); };
+        // أي اختيار من القائمة بيقفلها فورًا عشان ما تغطّيش الشاشة
+        document.querySelectorAll('#navManager .btn').forEach((b) => {
+            b.addEventListener('click', () => { const nm = $('#navManager'); if (nm) nm.classList.remove('open'); });
+        });
         document.addEventListener('click', (e) => {
             const nm = $('#navManager');
             if (nm && nm.classList.contains('open') && !nm.contains(e.target) && e.target.id !== 'btnMore') nm.classList.remove('open');
@@ -1250,18 +1954,78 @@
         $('#btnUsersBack').onclick = () => showScreen('screen-tables');
         $('#btnCreateUser').onclick = createUserFromForm;
         $('#btnReport').onclick = async () => { await renderReport(); showScreen('screen-report'); };
+        const epc = $('#editPayCancel'); if (epc) epc.onclick = () => { $('#editPayModal').hidden = true; };
+        const eps = $('#editPaySave'); if (eps) eps.onclick = saveEditPay;
         $('#btnReportBack').onclick = () => showScreen('screen-tables');
-        $('#btnSettings').onclick = async () => { showScreen('screen-settings'); await renderStatus(); await renderDevices(); };
+        $('#btnSettings').onclick = async () => { showScreen('screen-settings'); await renderStatus(); await renderUpdate(); await renderSyncCard(); await renderDevices(); };
+        $('#btnCheckUpdate').onclick = async () => {
+            const latest = await latestVersion();
+            if (!latest) { toast('مش قادر أتحقق من التحديث دلوقتي — اتأكد من النت', 'error'); return; }
+            $('#upLatest').textContent = latest;
+            if (latest === APP_VERSION) toast('إنت على آخر نسخة (' + APP_VERSION + ')', 'ok');
+            else toast('فيه نسخة أحدث (' + latest + ') — اضغط «تحديث الآن»', 'ok');
+        };
+        $('#btnForceUpdate').onclick = async () => { await forceUpdate(); };
+        $('#btnCloudRestore').onclick = async () => {
+            if (!confirm('هنسحب كل البيانات من السحابة ونضيفها للجهاز. البيانات الموجودة مش هتتمسح. نكمل؟')) return;
+            try {
+                const r = await window.LuccaSync.restoreAll();
+                toast('تم سحب ' + (r.received || 0) + ' تغيير — اتطبق ' + (r.applied || 0), 'ok');
+                await renderUpdate();
+                setTimeout(() => location.reload(), 1500);
+            } catch (e) { toast('الاستعادة فشلت: ' + (e.message || e), 'error'); }
+        };
         $('#btnSyncNow').onclick = async () => { const r = await window.LuccaSync.syncNow('manual'); toast(r.error ? ('المزامنة فشلت: ' + r.error) : ('تمت المزامنة — رفع ' + (r.pushed || 0) + ' واستقبل ' + (r.pulled || 0)), r.error ? 'error' : 'ok'); await renderDevices(); };
         $('#btnSettingsBack').onclick = () => showScreen('screen-tables');
+        const dailyBtn = $('#btnBackupDaily');
+        if (dailyBtn) dailyBtn.onclick = async () => {
+            try {
+                const snap = await S.backup.latest();
+                if (!snap) { toast('مفيش نسخة تلقائية لسه — هتتعمل أول ما البرنامج يفتح', 'error'); return; }
+                download('lucca-backup-daily-' + snap.id + '.json', JSON.stringify(snap.data, null, 1));
+                toast('تم تنزيل نسخة ' + snap.id, 'ok');
+            } catch (e) { toast(e.message || 'تعذر التنزيل', 'error'); }
+        };
         $('#btnBackTables').onclick = async () => { await renderTables(); showScreen('screen-tables'); };
         $('#btnTakeaway').onclick = () => openType('takeaway');
         $('#btnDelivery').onclick = () => openType('delivery');
 
         $('#searchBox').oninput = (e) => { state.search = e.target.value; renderProducts(); };
         $('#btnPay').onclick = openPay;
+        const addSub = $('#btnAddSubOrder');
+        if (addSub) {
+            addSub.onclick = async () => {
+                try {
+                    const parentId = state.order && (state.order.parentId || state.order.id);
+                    if (!parentId) return;
+                    const sub = await S.order.createSubOrder(parentId, null);
+                    toast('اتعمل ' + (sub.label || 'أوردر فرعي') + ' — ضيف أصنافه واقفله لوحده', 'ok');
+                    await loadOrder(sub.id);
+                } catch (e) { toast(e.message || 'تعذر إنشاء أوردر فرعي', 'error'); }
+            };
+        }
+        const lp = $('#loyaltyPhone');
+        if (lp) lp.onchange = async () => {
+            try {
+                if (!state.order) return;
+                await S.loyalty.link(state.order.id, lp.value);
+                state.order = await DB.getOrder(state.order.id);
+                await renderLoyalty();
+                const st = await S.loyalty.status(lp.value);
+                if (st.valid) toast(st.free ? 'العميل استحق طلب مجاني 🎁' : ('العميل عليه ' + st.stamps + ' ختم من ' + (st.target - 1)), 'ok');
+            } catch (e) { toast(e.message || 'رقم غير صالح', 'error'); }
+        };
+        const la = $('#btnLoyaltyApply');
+        if (la) la.onclick = applyLoyaltyFree;
         const payBar = $('#btnPayBar');
         if (payBar) payBar.onclick = openPay;
+        const cartInfo = $('#cartBarInfo');
+        if (cartInfo) cartInfo.onclick = () => {
+            const pane = document.querySelector('.cart-pane');
+            if (pane) { pane.classList.add('mobile-open'); const di = $('#discountInput'); if (di) di.focus(); }
+        };
+        const cartClose = $('#btnCartClose');
+        if (cartClose) cartClose.onclick = () => { const pane = document.querySelector('.cart-pane'); if (pane) pane.classList.remove('mobile-open'); };
         const cartSheet = $('#btnCartSheet');
         if (cartSheet) cartSheet.onclick = () => {
             const pane = document.querySelector('.cart-pane');
@@ -1278,8 +2042,22 @@
         $('#btnConnectPrinter').onclick = connectPrinter;
         $('#btnTestPrint').onclick = testPrint;
         $('#btnPrintReceipt').onclick = printReceipt;
+        $('#btnPrintReport').onclick = printDailyReport;
+        $('#btnOrderReceipt').onclick = () => { if (state.order) previewOrderReceipt(state.order.id); };
+        $('#receiptLanguage').onchange = refreshReceipt;
+        window.addEventListener('afterprint', clearPrintStage);
+        $('#btnSaveReceiptProfile').onclick = async () => {
+            try {
+                const profile = { phone: $('#receiptPhone').value.trim(), instagram: $('#receiptInstagram').value.trim(), facebook: $('#receiptFacebook').value.trim() };
+                await S.settings.set('receiptProfile', profile);
+                state.receiptProfile = profile;
+                toast('تم حفظ بيانات الفاتورة', 'ok');
+            } catch (e) { toast(e.message || 'تعذر الحفظ', 'error'); }
+        };
         $('#btnRefund').onclick = openRefund;
         $('#refundCancel').onclick = () => { $('#refundModal').hidden = true; };
+        const ohClose = $('#orderHistoryClose');
+        if (ohClose) ohClose.onclick = () => { $('#orderHistoryModal').hidden = true; };
         $('#refundConfirm').onclick = confirmRefund;
         document.querySelectorAll('#refundMethods .pay-method').forEach((b) => {
             b.onclick = () => {
@@ -1293,14 +2071,34 @@
             showScreen('screen-tables');
         };
 
-        $('#discountInput').onchange = async (e) => {
-            if (!state.order) return;
-            try {
-                await S.order.setDiscount(state.order.id, S.num.parse(e.target.value) || 0);
-                state.order = await DB.getOrder(state.order.id);
-                renderCart();
-            } catch (err) { toast(err.message, 'error'); }
+        const discountInput = $('#discountInput');
+        if (discountInput) {
+            discountInput.oninput = () => { state.discountDirty = true; scheduleDiscount(); };
+            discountInput.onchange = () => { state.discountDirty = true; applyDiscountNow(); };
+            discountInput.onblur = () => { if (state.discountDirty) { state.discountDirty = false; applyDiscountNow(); } };
+            discountInput.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); discountInput.blur(); } };
+        }
+        const discountUnit = $('#discountUnit');
+        if (discountUnit) discountUnit.onclick = toggleDiscountUnit;
+        const itemDiscUnit = $('#itemDiscountUnit');
+        if (itemDiscUnit) itemDiscUnit.onclick = () => {
+            if (!state.itemDiscount) return;
+            state.itemDiscount.type = state.itemDiscount.type === 'percent' ? 'amount' : 'percent';
+            itemDiscUnit.textContent = discountUnitLabel(state.itemDiscount.type);
+            $('#itemDiscountHint').textContent = itemDiscountHintText();
         };
+        const itemDiscInput = $('#itemDiscountInput');
+        if (itemDiscInput) itemDiscInput.oninput = () => {
+            if (!state.itemDiscount) return;
+            state.itemDiscount.value = S.num.parse(itemDiscInput.value || 0) || 0;
+            $('#itemDiscountHint').textContent = itemDiscountHintText();
+        };
+        const itemDiscSave = $('#itemDiscountSave');
+        if (itemDiscSave) itemDiscSave.onclick = () => saveItemDiscount(state.itemDiscount ? state.itemDiscount.value : 0);
+        const itemDiscClear = $('#itemDiscountClear');
+        if (itemDiscClear) itemDiscClear.onclick = () => saveItemDiscount(0);
+        const itemDiscCancel = $('#itemDiscountCancel');
+        if (itemDiscCancel) itemDiscCancel.onclick = () => { $('#itemDiscountModal').hidden = true; state.itemDiscount = null; };
 
         $('#btnVoidOrder').onclick = async () => {
             if (!state.order) return;
@@ -1318,11 +2116,29 @@
         $('#btnMenuBack').onclick = () => showScreen('screen-tables');
         $('#btnAddProduct').onclick = () => openProductModal(null);
         $('#menuSearch').oninput = () => renderMenuAdmin();
-        $('#prodCancel').onclick = () => { $('#productModal').hidden = true; };
+        $('#menuTabAll').onclick = () => { menuTab = 'all'; renderMenuAdmin(); };
+        $('#menuTabPaused').onclick = () => { menuTab = 'paused'; renderMenuAdmin(); };
+        $('#prodCancel').onclick = () => { $('#productModal').hidden = true; menuEditingProduct = null; };
+        $('#prodDelete').onclick = deleteProductFromModal;
+        $('#undoBtn').onclick = undoDelete;
+        $('#undoClose').onclick = hideUndoBar;
         $('#prodSave').onclick = saveProductFromModal;
         $('#btnExportCsv').onclick = exportCsv;
         $('#btnExportJson').onclick = exportJson;
         $('#btnBackup').onclick = exportJson;
+        const syncConnectBtn = $('#btnSyncConnect');
+        if (syncConnectBtn) syncConnectBtn.onclick = doSyncConnect;
+        const syncUploadBtn = $('#btnSyncUpload');
+        if (syncUploadBtn) syncUploadBtn.onclick = async () => {
+            try {
+                syncUploadBtn.disabled = true;
+                const up = await window.LuccaSync.syncNow('manual');
+                toast(up.error ? ('المزامنة فشلت: ' + up.error) : ('تمت المزامنة — رفع ' + F.number(up.pushed || 0) + ' ونزّل ' + F.number(up.pulled || 0)), up.error ? 'error' : 'ok');
+            } catch (e) { toast(e.message || 'تعذر الرفع', 'error'); }
+            finally { syncUploadBtn.disabled = false; await renderSyncCard(); }
+        };
+        const syncRefreshBtn = $('#btnSyncRefresh');
+        if (syncRefreshBtn) syncRefreshBtn.onclick = () => renderSyncCard();
         $('#btnLockdown').onclick = async () => {
             if (!confirm('قفل البرنامج فوراً؟ كل الشاشات هتتقفل والفتح بكود مدير بس.')) return;
             await activateLockdown('من قائمة المدير');
@@ -1343,8 +2159,27 @@
             } catch (err) { toast('فشل الاستعادة: ' + err.message, 'error'); }
         };
         $('#cashierName').onchange = (e) => S.settings.set('cashierName', e.target.value);
-        $('#syncEndpoint').onchange = (e) => S.settings.set('syncEndpoint', e.target.value);
         $('#printerWidth').onchange = async (e) => { state.printerWidth = e.target.value; await S.settings.set('printerWidth', e.target.value); };
+        const bds = $('#businessDayStart');
+        const bdsInfo = $('#businessDayInfo');
+        const showBusinessDay = async () => {
+            if (!bds) return;
+            const mins = await S.settings.get('businessDayStart', 60);
+            const m = Number(mins) || 0;
+            bds.value = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+            if (bdsInfo) bdsInfo.textContent = 'حاليًا: من ' + clockLabel(m) + ' لـ ' + clockLabel(m) + ' من اليوم اللي بعده';
+        };
+        showBusinessDay();
+        const saveBusinessDay = $('#btnSaveBusinessDay');
+        if (saveBusinessDay) saveBusinessDay.onclick = async () => {
+            try {
+                const v = String(bds.value || '01:00').split(':');
+                const mins = Math.max(0, Math.min(1439, (Number(v[0]) || 0) * 60 + (Number(v[1]) || 0)));
+                await S.settings.set('businessDayStart', mins);
+                await showBusinessDay();
+                toast('تم حفظ بداية يوم العمل', 'ok');
+            } catch (e) { toast(e.message || 'تعذر الحفظ', 'error'); }
+        };
 
         window.addEventListener('online', refreshPills);
         window.addEventListener('offline', refreshPills);
@@ -1425,6 +2260,79 @@
 
 
     // ================= الأجهزة والمزامنة =================
+    /** حالة الربط بالسحابة + الربط الآمن (نسخة احتياطية ← ربط ← رفع بس). */
+    async function renderSyncCard() {
+        const text = $('#syncStateText');
+        const form = $('#syncConnectForm');
+        const connected = $('#syncConnected');
+        if (!text || !form || !connected) return;
+        let st;
+        try { st = await window.LuccaSync.status(); } catch (e) { st = { connected: false }; }
+        if (!st.connected) {
+            form.hidden = false;
+            connected.hidden = true;
+            text.textContent = 'الجهاز مش مربوط بالسحابة — البيانات محلية على الجهاز بس.';
+            return;
+        }
+        form.hidden = true;
+        connected.hidden = false;
+        const bits = [];
+        bits.push('مربوط' + (st.restaurantName ? (' — ' + st.restaurantName) : ''));
+        if (st.restaurantCode) bits.push('كود المطعم ' + st.restaurantCode);
+        bits.push(st.lastSyncAt ? ('آخر مزامنة ' + displayStamp(st.lastSyncAt)) : 'لسه مزامنة أولى');
+        bits.push(st.pending ? (F.number(st.pending) + ' صف مستني الرفع') : 'مفيش صفوف مستنية');
+        bits.push('اتجاهين أوتوماتيك');
+        if (st.lastError) bits.push('آخر خطأ: ' + st.lastError);
+        text.textContent = bits.join(' · ');
+
+        const list = $('#syncConflictsList');
+        if (list) {
+            list.textContent = '';
+            let log = [];
+            try { log = await window.LuccaSync.conflictLog(); } catch (e) { log = []; }
+            if (log.length) {
+                list.appendChild(el('p', 'muted', 'آخر تعارضات المزامنة:'));
+                log.slice(0, 10).forEach((c) => {
+                    const row = el('div', 'list-row');
+                    row.appendChild(el('span', 'muted', displayStamp(c.at)));
+                    row.appendChild(el('span', null, c.type === 'table_merged'
+                        ? ('طاولة ' + c.tableId + ': اتدمجت في أوردر واحد (' + F.number(c.moved || 0) + ' بند)')
+                        : ('طاولة ' + c.tableId + ': تعارض')));
+                    list.appendChild(row);
+                });
+            }
+        }
+    }
+
+    async function doSyncConnect() {
+        const btn = $('#btnSyncConnect');
+        const username = ($('#syncUsername').value || '').trim();
+        const password = $('#syncPassword').value;
+        if (!username || !password) { toast('اكتب يوزر وباسورد المدير', 'error'); return; }
+        btn.disabled = true;
+        try {
+            // 1) نسخة احتياطية إجبارية الأول — مفيش ربط من غيرها
+            toast('بننزّل نسخة احتياطية كاملة قبل الربط…', 'ok');
+            await exportJson();
+            // 2) الربط
+            const res = await window.LuccaSync.connect({ username: username, password: password, deviceName: (await S.settings.get('cashierName', '')) || 'كاشير المحل' });
+            $('#syncPassword').value = '';
+            // 3) رفع بس (من غير نزول)
+            toast('اتربط ✓ — بنرفع بيانات الجهاز…', 'ok');
+            const up = await window.LuccaSync.uploadAll();
+            window.LuccaSync.start();
+            toast('تم الربط ✓ — اترفع ' + F.number(up.pushed || 0) + ' صف للسحابة. مفيش أي حاجة نزلت على الجهاز', 'ok');
+            await renderSyncCard();
+            await renderDevices();
+        } catch (e) {
+            toast(e.message || 'تعذر الربط بالسحابة', 'error');
+            await renderSyncCard();
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+
     async function renderDevices() {
         const info = $('#syncInfo');
         const list = $('#devicesList');
@@ -1435,8 +2343,8 @@
             list.innerHTML = '';
             return;
         }
-        const last = c.lastSyncAt ? new Date(c.lastSyncAt).toLocaleString('ar-EG') : 'لسه';
-        info.textContent = 'المطعم: ' + (c.restaurantName || '—') + ' • كود المطعم: ' + c.restaurantCode + ' • آخر مزامنة: ' + last;
+        info.replaceChildren('المطعم: ' + (c.restaurantName || 'غير محدد') + ' • كود المطعم: ', el('bdi',null,c.restaurantCode),
+            ' • آخر مزامنة: ', c.lastSyncAt ? displayStamp(c.lastSyncAt) : 'لسه');
         try {
             const res = await window.LuccaSync.devices();
             list.innerHTML = '';
@@ -1444,7 +2352,9 @@
                 const row = document.createElement('div');
                 row.className = 'device-row';
                 const nm = document.createElement('div');
-                nm.innerHTML = '<strong>' + (d.name || 'جهاز') + '</strong><span>' + (d.last_seen ? new Date(d.last_seen).toLocaleString('ar-EG') : 'لسه') + (d.id === res.current ? ' • الجهاز ده' : '') + '</span>';
+                const detail = el('span');
+                detail.append(d.last_seen ? displayStamp(d.last_seen) : 'لسه', d.id === res.current ? ' • الجهاز ده' : '');
+                nm.append(el('strong',null,d.name || 'جهاز'),detail);
                 row.appendChild(nm);
                 if (d.revoked) {
                     const badge = document.createElement('span');
@@ -1471,6 +2381,45 @@
     }
 
     // ================= صفحة الحالة =================
+    /** أحدث نسخة منشورة — بتتقرأ من sw.js نفسه (مش من الكاش). */
+    async function latestVersion() {
+        try {
+            const res = await fetch('sw.js?t=' + Date.now(), { cache: 'no-store' });
+            const text = await res.text();
+            const m = text.match(/VERSION\s*=\s*'lucca-cashier-v([\d.]+)'/);
+            return m ? m[1] : null;
+        } catch (e) { return null; }
+    }
+
+    /** تحديث قوي: يفصل الـService Worker ويمسح الكاش ويعيد التحميل — البيانات مش بتتأثر. */
+    async function forceUpdate() {
+        try {
+            if ('serviceWorker' in navigator) {
+                const regs = await navigator.serviceWorker.getRegistrations();
+                await Promise.all(regs.map((r) => r.unregister()));
+            }
+            if (window.caches && caches.keys) {
+                const keys = await caches.keys();
+                await Promise.all(keys.map((k) => caches.delete(k)));
+            }
+        } catch (e) { /* مش حرج */ }
+        location.reload();
+    }
+
+    async function renderUpdate() {
+        const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+        set('#upCurrent', APP_VERSION);
+        try {
+            const c = await window.LuccaSync.config();
+            set('#upSync', !c ? 'مش مربوط بالسحابة' : (navigator.onLine ? 'متزامن' : 'أوفلاين — هيزامن لما النت يرجع'));
+            set('#upLast', c && c.lastSyncAt ? window.LuccaFormat.dateTime(c.lastSyncAt) : '—');
+            const pending = c ? (await DB.pendingOutbox(1000)).length : 0;
+            set('#upPending', c ? window.LuccaFormat.digits(pending) : '—');
+        } catch (e) {
+            set('#upSync', 'تعذر القراءة');
+        }
+    }
+
     async function renderStatus() {
         const set = (id, v) => { const el2 = $(id); if (el2) el2.textContent = v; };
         try {
@@ -1480,7 +2429,7 @@
 
             const snaps = await S.backup.snapshots();
             const last = snaps && snaps.length ? snaps[snaps.length - 1] : null;
-            set('#stBackup', last ? new Date(last.at || last.id).toLocaleString('ar-EG') : 'مفيش');
+            $('#stBackup').replaceChildren(last ? displayStamp(last.at || last.id) : 'مفيش');
 
             const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
             set('#stSize', est && est.usage ? (Math.round((est.usage / 1048576) * 10) / 10) + ' ميجا' : '—');
@@ -1836,6 +2785,61 @@
 
 
     // ================= بطاقة مراجعة فاتورة المشتريات (باتمان) =================
+
+    // ================= بطاقة تأكيد مصروف (باتمان) =================
+    function renderExpenseCard(payload) {
+        const e = payload.expense;
+        const log = $('#batmanLog');
+        const wrap = document.createElement('div');
+        wrap.className = 'bm-msg bm-bot bm-purchase';
+        const head = document.createElement('div');
+        head.className = 'bm-head';
+        head.textContent = 'مصروف: ' + e.category + ' — ' + money(e.amount);
+        wrap.appendChild(head);
+        const note = document.createElement('div');
+        note.className = 'bm-detail';
+        note.textContent = 'مش هسجله غير لما تأكد.';
+        wrap.appendChild(note);
+
+        const actions = document.createElement('div');
+        actions.className = 'batman-chips';
+        const go = document.createElement('button');
+        go.type = 'button';
+        go.className = 'btn small';
+        go.textContent = '✅ سجّل المصروف';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'btn small ghost';
+        cancel.textContent = 'إلغاء';
+        cancel.onclick = () => {
+            actions.remove();
+            const done = document.createElement('div');
+            done.className = 'bm-detail';
+            done.textContent = 'تمام، اتلغى — مفيش حاجة اتسجلت.';
+            wrap.appendChild(done);
+        };
+        go.onclick = async () => {
+            go.disabled = true;
+            try {
+                await S.expenses.create({ category: e.category, amount: e.amount, note: 'من باتمان' });
+                actions.remove();
+                const done = document.createElement('div');
+                done.className = 'bm-sum bm-ok';
+                done.textContent = 'اتسجل: ' + e.category + ' بـ' + money(e.amount) + ' ✓';
+                wrap.appendChild(done);
+                bmPersist('bot', 'اتسجل مصروف ' + e.category + ' بـ' + money(e.amount));
+                toast('اتسجل المصروف ✓', 'ok');
+            } catch (err) {
+                toast(err.message || 'تعذر التسجيل', 'error');
+                go.disabled = false;
+            }
+        };
+        actions.appendChild(go); actions.appendChild(cancel);
+        wrap.appendChild(actions);
+        log.appendChild(wrap);
+        wrap.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+
     async function renderPurchaseCard(payload) {
         const draft = payload.purchase;
         const log = $('#batmanLog');
@@ -1981,6 +2985,8 @@
                 await renderPurchaseCard(res);
             } else if (res && res.order) {
                 renderOrderCard(res);
+            } else if (res && res.expense) {
+                renderExpenseCard(res);
             } else {
                 addBatmanMessage('bot', res);
             }

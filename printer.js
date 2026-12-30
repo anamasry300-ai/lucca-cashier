@@ -69,7 +69,7 @@
         ctx.textBaseline = 'top';
 
         const lines = [];
-        const push = (text, opts) => lines.push(Object.assign({ text: text, size: F, align: 'right', bold: false, gap: 4 }, opts || {}));
+        const push = (text, opts) => lines.push(Object.assign({ text: global.LuccaFormat.digits(text), size: F, align: 'right', bold: false, gap: 4 }, opts || {}));
 
         const cafe = receipt.cafe || {};
         const o = receipt.order || {};
@@ -123,17 +123,8 @@
         return canvas;
     }
 
-    function money(n) {
-        return (Number(n) || 0).toFixed(0) + ' ج.م';
-    }
-
-    function formatDate(iso) {
-        if (!iso) return '';
-        try {
-            const d = new Date(iso);
-            return d.toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
-        } catch (e) { return String(iso); }
-    }
+    function money(n) { return global.LuccaFormat.money(n); }
+    function formatDate(iso) { return global.LuccaFormat.dateTime(iso); }
 
     // ================= النقل عبر WebUSB =================
     const Usb = {

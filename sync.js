@@ -64,7 +64,7 @@
             restaurantName: info.restaurantName,
             username: info.username,
             displayName: info.displayName || info.username,
-            pin: info.pin,
+            password: info.password,
             deviceName: info.deviceName || 'الجهاز الرئيسي'
         }, { noAuth: true });
         await saveCfg({
@@ -80,16 +80,25 @@
         return data;
     }
 
+    /**
+     * فتح جلسة على جهاز جديد — من غير كود مطعم.
+     * المدير: { username, password } · الموظف: { name, pin }
+     */
     async function join(info) {
-        const data = await call('/join', {
-            restaurantCode: info.restaurantCode,
-            username: info.username,
-            pin: info.pin,
-            deviceName: info.deviceName || 'جهاز'
-        }, { noAuth: true });
+        const payload = {
+            deviceName: info.deviceName || (navigator.userAgent.indexOf('Mobile') !== -1 ? 'موبايل' : 'جهاز')
+        };
+        if (info.password) {
+            payload.username = info.username;
+            payload.password = info.password;
+        } else {
+            payload.name = info.name;
+            payload.pin = info.pin;
+        }
+        const data = await call('/join', payload, { noAuth: true });
         await saveCfg({
             restaurantId: data.restaurantId,
-            restaurantCode: info.restaurantCode.toUpperCase(),
+            restaurantCode: data.restaurantCode || '',
             restaurantName: data.restaurantName || '',
             deviceId: data.deviceId,
             deviceSecret: data.deviceSecret,
@@ -98,6 +107,11 @@
             migrated: false
         });
         return data;
+    }
+
+    /** بعد ترحيل حساب المدير لباسورد: بنبلّغ السيرفر باليوزر والباسورد الجديد. */
+    async function setManagerCredentials({ username, password }) {
+        return call('/manager-credentials', { username: username, password: password });
     }
 
     async function login(username, pin) {
@@ -116,7 +130,7 @@
         return { pushed: rows.length, conflicts: res.conflicts || [] };
     }
 
-    async function pullOnce() {
+    async function pullOnce(opts) {
         const c = await cfg();
         if (!c) return { pulled: 0 };
         const res = await call('/pull?since=' + (c.lastSeq || 0));
@@ -136,7 +150,7 @@
                 pendingMerges.push({ tableId: payload.tableId, orderId: payload.id, openedAt: payload.openedAt });
             }
 
-            const r = await Repo.applyRemote(ch.entity, payload);
+            const r = await Repo.applyRemote(ch.entity, payload, ch.op, opts);
             if (r && r.applied) applied += 1;
         }
 
@@ -160,6 +174,11 @@
         return { pulled: applied, conflicts: conflicts };
     }
 
+    /** باتمان: فهم جملة بالعامية عبر الـWorker (الموديل اللغوي). مفيش أي مفتاح هنا. */
+    async function ai(text, examples) {
+        return call('/ai', { text: String(text || '').slice(0, 600), examples: Array.isArray(examples) ? examples.slice(0, 5) : [] });
+    }
+
     async function migrateOnce() {
         const c = await cfg();
         if (!c || c.migrated) return 0;
@@ -177,13 +196,22 @@
         try {
             await migrateOnce();
             const p = await pushOnce();
-            const q = await pullOnce();
+            // اتجاهين أوتوماتيك: بنرفع وبعدين بننزّل.
+            // أول نزول على جهاز فيه بيانات بيكون "إضافة بس" — مش بيستبدل أي صف محلي.
+            const firstPull = !c.firstPullDone;
+            const q = await pullOnce(firstPull ? { noOverwrite: true } : null);
+            if (firstPull) {
+                const cc = await cfg();
+                cc.firstPullDone = true;
+                await saveCfg(cc);
+            }
             const c2 = await cfg();
             c2.lastSyncAt = new Date().toISOString();
             await saveCfg(c2);
             lastError = null;
             updatePill('synced', c2.lastSyncAt);
             const allConflicts = (p.conflicts || []).concat(q.conflicts || []);
+            if (allConflicts.length) await logConflicts(allConflicts);
             if (allConflicts.length && typeof global.LuccaApp !== 'undefined') {
                 global.LuccaApp.onSyncConflict && global.LuccaApp.onSyncConflict(allConflicts);
             }
@@ -205,7 +233,7 @@
         if (!pill) return;
         if (state === 'synced') {
             pill.textContent = 'متزامن ✓';
-            pill.title = 'آخر مزامنة: ' + new Date(detail).toLocaleTimeString('ar-EG');
+            pill.title = 'آخر مزامنة: ' + global.LuccaFormat.time(detail);
             pill.dataset.state = 'ok';
         } else if (state === 'error') {
             pill.textContent = 'مزامنة معلّقة';
@@ -215,6 +243,108 @@
             pill.textContent = 'أوفلاين';
             pill.dataset.state = 'off';
         }
+    }
+
+    /**
+     * استعادة كل البيانات من السحابة على الجهاز الحالي.
+     * بتقرا من أول تغيير (since=0) وبتطبّق كل حاجة — مش بس الجديد.
+     * بتتحل بيها حالة "البيانات مش موجودة" لما الداتا المحلية تضيع
+     * (تنضيف المتصفح، جهاز جديد، تغيير اللينك) والسحابة فيها الأصل.
+     */
+    async function restoreAll() {
+        const c = await cfg();
+        if (!c) throw new Error('الجهاز مش مربوط بالسحابة');
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('مفيش نت');
+        let since = 0;
+        let applied = 0;
+        let received = 0;
+        for (let page = 0; page < 50; page += 1) {
+            const res = await call('/pull?since=' + since);
+            const rows = res.changes || [];
+            for (const ch of rows) {
+                let payload = null;
+                try { payload = JSON.parse(ch.payload); } catch (e) { continue; }
+                if (!payload || !payload.id) continue;
+                if (ch.entity === 'payments' && Repo.hasEquivalentPayment && await Repo.hasEquivalentPayment(payload)) continue;
+                const r = await Repo.applyRemote(ch.entity, payload, ch.op);
+                if (r && r.applied) applied += 1;
+            }
+            received += rows.length;
+            if (rows.length) since = rows[rows.length - 1].seq;
+            if (rows.length < 1000) break;
+        }
+        // بعد استعادة كاملة، آخر seq بقى هو اللي السحابة وصلت له فعلاً
+        c.lastSeq = since;
+        await saveCfg(c);
+        return { applied: applied, received: received };
+    }
+
+    // ---------- الربط الآمن (نسخة احتياطية ← ربط ← رفع بس) ----------
+    async function logConflicts(rows) {
+        try {
+            const prev = (await Repo.getSetting('syncConflicts', [])) || [];
+            const stamped = rows.map((r) => Object.assign({ at: new Date().toISOString() }, r));
+            const next = stamped.concat(prev).slice(0, 50);
+            await Repo.setSetting('syncConflicts', next);
+        } catch (e) { /* السجل مش حرج */ }
+    }
+
+    async function conflictLog() { return (await Repo.getSetting('syncConflicts', [])) || []; }
+
+    /** حالة المزامنة للعرض: مربوط ولا لأ، وكام صف مستني. */
+    async function status() {
+        const c = await cfg();
+        let pending = 0;
+        try { pending = (await Repo.pendingOutbox(100000)).length; } catch (e) { pending = 0; }
+        return {
+            connected: !!c,
+            restaurantName: c ? c.restaurantName : '',
+            restaurantCode: c ? c.restaurantCode : '',
+            lastSyncAt: c ? c.lastSyncAt : null,
+            pullEnabled: true,
+            firstPullDone: c ? c.firstPullDone === true : false,
+            pending: pending,
+            lastError: lastError,
+            busy: busy
+        };
+    }
+
+    /**
+     * ربط الجهاز بالسحابة. بيرجع بعد ما الجلسة تتفتح.
+     * pullEnabled = false دايمًا هنا: أول مزامنة رفع بس.
+     */
+    async function connect(creds) {
+        if (await cfg()) return { already: true };
+        const data = await join(creds);
+        const c = await cfg();
+        c.pullEnabled = true;          // اتجاهين أوتوماتيك من أول لحظة
+        c.firstPullDone = false;       // أول نزول = إضافة بس (حماية لبيانات الجهاز)
+        c.connectedAt = new Date().toISOString();
+        await saveCfg(c);
+        return data;
+    }
+
+    /** رفع كل اللي على الجهاز — دفعات لحد ما الطابور يفضى. */
+    async function uploadAll() {
+        if (!(await cfg())) throw new Error('الجهاز مش مربوط بالسحابة');
+        await migrateOnce();
+        let pushed = 0;
+        for (let i = 0; i < 40; i += 1) {
+            const r = await pushOnce();
+            pushed += r.pushed || 0;
+            if (!r.pushed) break;
+        }
+        const c = await cfg();
+        c.lastSyncAt = new Date().toISOString();
+        await saveCfg(c);
+        return { pushed: pushed };
+    }
+
+    /** تفعيل نزول بيانات السحابة — خطوة منفصلة بيدوسها المدير. */
+    /** متبقية للتوافق: النزول بقى أوتوماتيك، فدي مجرد مزامنة فورية. */
+    async function enablePull() {
+        if (!(await cfg())) throw new Error('الجهاز مش مربوط بالسحابة');
+        return syncNow('manual');
     }
 
     function start() {
@@ -234,7 +364,8 @@
     async function users() { return call('/users'); }
 
     global.LuccaSync = {
-        setup, join, login, syncNow, start, stop, devices, revoke, users,
+        setup, join, login, setManagerCredentials, syncNow, restoreAll, ai, start, stop, devices, revoke, users,
+        connect, uploadAll, enablePull, status, conflictLog,
         config: cfg, updatePill,
         _sign: hmac,   // للاختبارات: نفس دالة التوقيع المستخدمة في كل طلب
         state: () => ({ busy: busy, lastError: lastError })
