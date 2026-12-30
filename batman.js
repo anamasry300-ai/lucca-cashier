@@ -431,17 +431,25 @@
     // لو النت قطع أو الـAI مش متاح → بنرجع للمطابقة بالكلمات زي الأول (البرنامج لازم يشتغل أوفلاين).
     const PERIOD_LABELS = { today: 'النهاردة', yesterday: 'امبارح', week: 'آخر ٧ أيام', month: 'آخر ٣٠ يوم' };
     function periodFromAI(kind) {
+        if (typeof rangeOf === 'function') return rangeOf(kind);
         if (kind === 'yesterday') return { from: yesterday(), to: yesterday(), label: PERIOD_LABELS.yesterday };
         if (kind === 'week') return { from: weekAgo(), to: today(), label: PERIOD_LABELS.week };
         if (kind === 'month') return { from: monthAgo(), to: today(), label: PERIOD_LABELS.month };
         return { from: today(), to: today(), label: PERIOD_LABELS.today };
     }
 
+    // آخر سؤال وجوابه — عشان "وامبارح؟" أو "قارن بالشهر اللي فات" يكمّلوا على نفس الموضوع
+    let lastTurn = null;
+    function rememberTurn(ai, text) {
+        if (!ai || ai.intent !== 'query') return;
+        lastTurn = { query: ai.query || null, period: ai.period || null, text: String(text || '').slice(0, 200), at: new Date().toISOString() };
+    }
+
     async function aiParse(text, examples) {
         try {
             if (!global.LuccaSync || typeof global.LuccaSync.ai !== 'function') return null;
             if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
-            const res = await global.LuccaSync.ai(text, examples);
+            const res = await global.LuccaSync.ai(text, examples, lastTurn);
             return res && res.result ? res.result : null;
         } catch (e) { return null; }
     }
@@ -571,6 +579,241 @@
         } catch (e) { return null; }
     }
 
+    // ================= أسئلة أوسع: فواتير، مصاريف، مشتريات، مقارنة، كاشير =================
+    // كل رقم هنا بيتحسب من بيانات البرنامج نفسها (LuccaDB / LuccaServices). مفيش أي تخمين.
+    const pad2 = (n) => String(n).padStart(2, '0');
+
+    /** حدود الفترة بالتواريخ (YYYY-MM-DD) — نفس تعريف يوم العمل في باقي البرنامج. */
+    function rangeOf(p) {
+        if (p === 'yesterday') return { from: yesterday(), to: yesterday(), label: 'امبارح' };
+        if (p === 'week') return { from: weekAgo(), to: today(), label: 'آخر ٧ أيام' };
+        if (p === 'last_week') return { from: shift(-13), to: shift(-7), label: 'الأسبوع اللي فات' };
+        if (p === 'this_month') {
+            const d = new Date();
+            return { from: d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-01', to: today(), label: 'الشهر ده' };
+        }
+        if (p === 'month') return { from: monthAgo(), to: today(), label: 'آخر ٣٠ يوم' };
+        if (p === 'all') return { from: '2000-01-01', to: today(), label: 'كل الفترة' };
+        return { from: today(), to: today(), label: 'النهاردة' };
+    }
+
+    function dayOf(iso) {
+        if (!iso) return '';
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return '';
+        return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+    }
+    function inRange(iso, r) {
+        const d = dayOf(iso);
+        return !!d && d >= r.from && d <= r.to;
+    }
+    function daysBetween(r) {
+        const out = [];
+        const start = new Date(r.from + 'T12:00:00');
+        const end = new Date(r.to + 'T12:00:00');
+        for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+            out.push(d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()));
+            if (out.length > 62) break;
+        }
+        return out;
+    }
+
+    async function answerInvoiceCount(ai) {
+        const r = rangeOf(ai.period);
+        const rep = await S.report.range(r.from, r.to);
+        return {
+            headline: 'فواتير ' + r.label + ': ' + num(rep.settledCount) + ' فاتورة',
+            numbers: [
+                { label: 'الإجمالي', value: money(rep.total) },
+                { label: 'متوسط الفاتورة', value: money(rep.avgTicket) }
+            ],
+            detail: ''
+        };
+    }
+
+    async function answerExpenses(ai) {
+        const r = rangeOf(ai.period);
+        const e = await S.expenses.summary(r.from, r.to);
+        if (!e.count) {
+            return { headline: 'مفيش مصاريف مسجّلة ' + r.label + '.', numbers: [], detail: 'لو صرفت حاجة سجّلها من تاب المصاريف، وأنا أحسبها في الربح.' };
+        }
+        return {
+            headline: 'مصاريف ' + r.label + ': ' + money(e.total),
+            numbers: [{ label: 'عدد البنود', value: num(e.count) }],
+            detail: ''
+        };
+    }
+
+    async function answerExpenseBreakdown(ai) {
+        const r = rangeOf(ai.period);
+        const e = await S.expenses.summary(r.from, r.to);
+        const rows = Object.keys(e.byCategory || {})
+            .map((k) => ({ label: k, value: money(e.byCategory[k]) }))
+            .sort((a, b) => Number(String(b.value).replace(/[^0-9.]/g, '')) - Number(String(a.value).replace(/[^0-9.]/g, '')));
+        if (!rows.length) return { headline: 'مفيش مصاريف مسجّلة ' + r.label + '.', numbers: [], detail: '' };
+        return { headline: 'المصاريف ' + r.label + ' بكام وفي إيه:', numbers: rows.slice(0, 6), detail: 'الإجمالي ' + money(e.total) };
+    }
+
+    async function answerPurchases(ai) {
+        const r = rangeOf(ai.period);
+        const rows = await global.LuccaDB.listPurchasesRange(r.from, r.to);
+        const total = Math.round(rows.reduce((s, p) => s + Number(p.total != null ? p.total : (p.items || []).reduce((x, l) => x + Number(l.lineTotal || 0), 0)), 0) * 100) / 100;
+        if (!rows.length) return { headline: 'مفيش فواتير مشتريات ' + r.label + '.', numbers: [], detail: '' };
+        return {
+            headline: 'مشتريات ' + r.label + ': ' + money(total),
+            numbers: [{ label: 'عدد الفواتير', value: num(rows.length) }],
+            detail: ''
+        };
+    }
+
+    async function answerSupplierSpend() {
+        const rows = await global.LuccaDB.supplierSummary();
+        const list = (rows || []).filter((s) => s.total > 0).sort((a, b) => b.total - a.total);
+        if (!list.length) return { headline: 'مفيش مشتريات مسجّلة على موردين.', numbers: [], detail: '' };
+        return {
+            headline: 'أكبر مورد: ' + list[0].name + ' بـ ' + money(list[0].total),
+            numbers: list.slice(0, 4).map((s) => ({ label: s.name, value: money(s.total) })),
+            detail: 'المتبقي على الموردين: ' + money(list.reduce((s, x) => s + Number(x.due || 0), 0))
+        };
+    }
+
+    async function answerRefunds(ai) {
+        const r = rangeOf(ai.period);
+        const rows = (await global.LuccaDB.listSettledOrders(500))
+            .filter((o) => Number(o.refundedTotal) > 0 && inRange(o.refundedAt || o.settledAt || o.updatedAt, r));
+        const total = Math.round(rows.reduce((s, o) => s + Number(o.refundedTotal || 0), 0) * 100) / 100;
+        if (!rows.length) return { headline: 'مفيش مرتجعات ' + r.label + '.', numbers: [], detail: '' };
+        return {
+            headline: 'مرتجعات ' + r.label + ': ' + money(total),
+            numbers: [{ label: 'عدد الفواتير', value: num(rows.length) }],
+            detail: 'آخر واحدة: ' + (rows[0].orderNumber || '') + ' بـ ' + money(rows[0].refundedTotal)
+        };
+    }
+
+    async function answerVoids(ai) {
+        const r = rangeOf(ai.period);
+        const rows = (await global.LuccaDB.recentOrders(500))
+            .filter((o) => o.status === 'void' && inRange(o.voidedAt || o.updatedAt, r));
+        if (!rows.length) return { headline: 'مفيش فواتير ملغية ' + r.label + '.', numbers: [], detail: '' };
+        return {
+            headline: 'فواتير ملغية ' + r.label + ': ' + num(rows.length),
+            numbers: rows.slice(0, 4).map((o) => ({ label: o.orderNumber || '', value: o.voidReason || 'ملغية' })),
+            detail: 'الإلغاء بيتسجل باسم اللي عمله في سجل التدقيق.'
+        };
+    }
+
+    async function answerDiscounts(ai) {
+        const r = rangeOf(ai.period);
+        const days = daysBetween(r);
+        if (days.length > 31) {
+            return { headline: 'الفترة دي طويلة على حساب الخصومات.', numbers: [], detail: 'اسألني عن يوم أو أسبوع أو شهر.' };
+        }
+        let total = 0;
+        let count = 0;
+        for (const d of days) {
+            const rep = await global.LuccaDB.dayReport(d);
+            total += Number(rep.discountTotal || 0);
+            count += Number(rep.discountCount || 0) || 0;
+        }
+        total = Math.round(total * 100) / 100;
+        if (!total) return { headline: 'مفيش خصومات ' + r.label + '.', numbers: [], detail: '' };
+        return { headline: 'خصومات ' + r.label + ': ' + money(total), numbers: [], detail: '' };
+    }
+
+    async function answerOpenTables() {
+        const dash = await global.LuccaDB.dashboard();
+        const tables = await global.LuccaDB.listTables();
+        const open = tables.filter((t) => t.order);
+        if (!open.length) return { headline: 'مفيش طاولات مفتوحة دلوقتي.', numbers: [], detail: '' };
+        return {
+            headline: 'فيه ' + num(open.length) + ' طاولة مفتوحة',
+            numbers: open.slice(0, 6).map((t) => ({ label: 'طاولة ' + num(t.number), value: money(t.order.total) })),
+            detail: 'المتبقي على الطاولات: ' + money(dash.openTotal)
+        };
+    }
+
+    async function answerBestDay(ai) {
+        const r = rangeOf(ai.period);
+        const days = daysBetween(r);
+        if (days.length > 62) {
+            return { headline: 'الفترة دي طويلة على المقارنة يوم بيوم.', numbers: [], detail: 'اسألني عن أسبوع أو شهر.' };
+        }
+        let best = null;
+        for (const d of days) {
+            const rep = await global.LuccaDB.dayReport(d);
+            if (!best || Number(rep.total) > Number(best.total)) best = { day: d, total: Number(rep.total || 0) };
+        }
+        if (!best || !best.total) return { headline: 'مفيش مبيعات في الفترة دي.', numbers: [], detail: '' };
+        return { headline: 'أحسن يوم ' + r.label + ': ' + best.day + ' بـ ' + money(best.total), numbers: [], detail: '' };
+    }
+
+    async function answerBusiestHours(ai) {
+        const r = rangeOf(ai.period);
+        const rows = (await global.LuccaDB.recentOrders(800)).filter((o) => inRange(o.openedAt, r));
+        if (!rows.length) return { headline: 'مفيش طلبات في الفترة دي.', numbers: [], detail: '' };
+        const byHour = {};
+        rows.forEach((o) => {
+            const h = new Date(o.openedAt).getHours();
+            if (!isNaN(h)) byHour[h] = (byHour[h] || 0) + 1;
+        });
+        const top = Object.keys(byHour).map((h) => ({ h: Number(h), n: byHour[h] })).sort((a, b) => b.n - a.n).slice(0, 3);
+        return {
+            headline: 'أكثر ساعة زحمة ' + r.label + ': ' + num(top[0].h) + ':00',
+            numbers: top.map((t) => ({ label: num(t.h) + ':00', value: num(t.n) + ' طلب' })),
+            detail: 'محسوبة من وقت فتح الطلبات.'
+        };
+    }
+
+    async function answerPerCashier(ai) {
+        const r = rangeOf(ai.period);
+        const rows = (await global.LuccaDB.recentOrders(800))
+            .filter((o) => (o.status === 'settled' || o.status === 'refunded') && inRange(o.settledAt || o.updatedAt, r));
+        const by = {};
+        rows.forEach((o) => {
+            const name = (o.openedBy && o.openedBy.name) || o.cashier || 'غير معروف';
+            by[name] = by[name] || { name: name, orders: 0, total: 0 };
+            by[name].orders += 1;
+            by[name].total += Number(o.total || 0);
+        });
+        let list = Object.values(by).sort((a, b) => b.total - a.total);
+        if (ai.cashier) list = list.filter((x) => x.name.indexOf(ai.cashier) !== -1);
+        if (!list.length) return { headline: 'مفيش مبيعات مسجّلة بالاسم ده ' + r.label + '.', numbers: [], detail: '' };
+        return {
+            headline: (ai.cashier ? list[0].name : 'أعلى كاشير') + ' ' + r.label + ': ' + money(list[0].total),
+            numbers: list.slice(0, 4).map((x) => ({ label: x.name, value: money(x.total) + ' · ' + num(x.orders) + ' فاتورة' })),
+            detail: ''
+        };
+    }
+
+    async function answerStockValue() {
+        const items = await S.inventory.list();
+        const value = Math.round(items.reduce((s, i) => s + Number(i.stock || 0) * Number(i.cost || 0), 0) * 100) / 100;
+        return {
+            headline: 'قيمة المخزون: ' + money(value),
+            numbers: [{ label: 'عدد المكونات', value: num(items.length) }],
+            detail: 'بسعر التكلفة الحالي لكل مكوّن.'
+        };
+    }
+
+    async function answerCompare(ai) {
+        const a = rangeOf(ai.compare && ai.compare.a);
+        const b = rangeOf(ai.compare && ai.compare.b);
+        const ra = await S.report.range(a.from, a.to);
+        const rb = await S.report.range(b.from, b.to);
+        const diff = Math.round((Number(ra.total) - Number(rb.total)) * 100) / 100;
+        const pct = Number(rb.total) > 0 ? Math.round((diff / Number(rb.total)) * 1000) / 10 : 0;
+        const better = diff > 0;
+        return {
+            headline: a.label + ' ' + (better ? 'أعلى' : (diff === 0 ? 'زي' : 'أقل')) + ' من ' + b.label +
+                (diff === 0 ? '' : ' بـ ' + money(Math.abs(diff))),
+            numbers: [
+                { label: a.label, value: money(ra.total) },
+                { label: b.label, value: money(rb.total) }
+            ],
+            detail: diff === 0 ? '' : ('الفرق ' + (better ? '+' : '-') + num(Math.abs(pct)) + '%')
+        };
+    }
+
     async function answerQueryAI(ai, text) {
         const guard = await notConnectedYet();
         if (guard) return guard;
@@ -581,10 +824,24 @@
         if (ai.query === 'avg_ticket') return answerAvgTicket(text, p);
         if (ai.query === 'weak_margins') return answerWeakMargins();
         if (ai.query === 'low_stock') return answerLowStock();
+        if (ai.query === 'invoice_count') return answerInvoiceCount(ai);
+        if (ai.query === 'expenses') return answerExpenses(ai);
+        if (ai.query === 'expense_breakdown') return answerExpenseBreakdown(ai);
+        if (ai.query === 'purchases') return answerPurchases(ai);
+        if (ai.query === 'supplier_spend') return answerSupplierSpend(ai);
+        if (ai.query === 'refunds') return answerRefunds(ai);
+        if (ai.query === 'voids') return answerVoids(ai);
+        if (ai.query === 'discounts') return answerDiscounts(ai);
+        if (ai.query === 'open_tables') return answerOpenTables(ai);
+        if (ai.query === 'best_day') return answerBestDay(ai);
+        if (ai.query === 'busiest_hours') return answerBusiestHours(ai);
+        if (ai.query === 'per_cashier') return answerPerCashier(ai);
+        if (ai.query === 'stock_value') return answerStockValue(ai);
+        if (ai.query === 'compare') return answerCompare(ai);
         return {
             headline: ai.question || 'مش فاهم السؤال.',
             numbers: [],
-            detail: 'ممكن تسألني عن المبيعات، طرق الدفع، أكثر الأصناف، متوسط الفاتورة، الهوامش، أو المخزون.',
+            detail: 'اسألني عن المبيعات، الفواتير، طرق الدفع، الأصناف، متوسط الفاتورة، الربح، المصاريف، المشتريات، المرتجعات، الإلغاءات، الخصومات، الطاولات المفتوحة، أحسن يوم، الزحمة، الكاشير، المخزون، أو قارن فترتين.',
             unknown: true
         };
     }
@@ -736,6 +993,7 @@
         const examples = await learnedExamples();
         const ai = text ? await aiParse(text, examples) : null;
         if (ai) {
+            rememberTurn(ai, text);
             try {
                 if (ai.intent === 'purchase') return await answerPurchaseAI(ai);
                 if (ai.intent === 'sale') return await answerOrderAI(ai);

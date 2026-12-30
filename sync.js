@@ -177,8 +177,16 @@
     }
 
     /** باتمان: فهم جملة بالعامية عبر الـWorker (الموديل اللغوي). مفيش أي مفتاح هنا. */
-    async function ai(text, examples) {
-        return call('/ai', { text: String(text || '').slice(0, 600), examples: Array.isArray(examples) ? examples.slice(0, 5) : [] });
+    async function ai(text, examples, context) {
+        const body = { text: String(text || '').slice(0, 600), examples: Array.isArray(examples) ? examples.slice(0, 5) : [] };
+        if (context && typeof context === 'object') {
+            body.context = {
+                query: context.query ? String(context.query).slice(0, 30) : null,
+                period: context.period ? String(context.period).slice(0, 20) : null,
+                text: context.text ? String(context.text).slice(0, 200) : null
+            };
+        }
+        return call('/ai', body);
     }
 
     async function migrateOnce() {
