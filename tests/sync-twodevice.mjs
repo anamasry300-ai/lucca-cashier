@@ -110,6 +110,16 @@ const check = (name, cond, detail) => { results.push({ name, pass: !!cond, detai
   const stored = await current('orders', 'o3-' + RUN);
   check('replayed row keeps the day it was taken on', r.applied === 1 && stored.day === '2026-12-29' && stored.openedAt === '2026-12-29T22:30:00.000Z', stored);
 
+  // 10. a genuine split payment (two halves, minutes apart) must still go through
+  const order2 = { ...order(1, 200, at(40)), id: 'o4-' + RUN, orderNumber: 'L4', tableId: 3 };
+  const opened = await push(A, [{ entity: 'orders', entityId: 'o4-' + RUN, payload: order2, updatedAt: at(40) }]);
+  check('split-payment order opened on its own table', opened.applied === 1, opened);
+  const half = (n, when) => ({ id: 'p' + n + '-' + RUN, orderId: 'o4-' + RUN, orderNumber: 'L4', amount: 50, method: 'cash', day: '2026-12-30', paidAt: when, updatedAt: when });
+  r = await push(A, [{ entity: 'payments', entityId: 'p1-' + RUN, payload: half(1, at(41)), updatedAt: at(41) }]);
+  check('first half of a split payment accepted', r.applied === 1, r);
+  r = await push(B, [{ entity: 'payments', entityId: 'p2-' + RUN, payload: half(2, at(43)), updatedAt: at(43) }]);
+  check('second half from the other device accepted (it does not overpay)', r.applied === 1 && !r.conflicts.some((c) => c.type === 'duplicate_payment'), r);
+
   const passed = results.filter((x) => x.pass).length;
   console.log(JSON.stringify({ restaurant: REST, passed, total: results.length, results }, null, 1));
   process.exit(passed === results.length ? 0 : 1);

@@ -86,7 +86,7 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   c jsonb; v_applied int := 0; v_conflicts jsonb := '[]'::jsonb; v_dupes int := 0;
   v_entity text; v_eid text; v_payload jsonb; v_op text; v_upd timestamptz;
-  v_keep text; v_seq bigint; v_dup text; v_skewed int := 0;
+  v_keep text; v_seq bigint; v_dup text; v_skewed int := 0; v_paid numeric; v_order_total numeric;
   v_cur jsonb; v_cur_upd timestamptz;
 begin
   for c in select * from jsonb_array_elements(coalesce(p_changes, '[]'::jsonb)) loop
@@ -163,19 +163,34 @@ begin
     -- the same money recorded twice from two devices offline: same order, same
     -- amount, same method, minutes apart. Two ids, one payment in reality.
     if v_entity = 'payments' then
-      select x.payload->>'id' into v_dup from (
+      -- only when this payment would push the order past its total: a genuine
+      -- split (50 then 50 on a 160 bill) stays inside it and must go through
+      select coalesce(sum((y.payload->>'amount')::numeric), 0) into v_paid from (
         select distinct on (entity_id) entity_id, payload from changes
         where restaurant_id = p_restaurant_id and entity = 'payments'
         order by entity_id, seq desc
-      ) x
-      where (x.payload->>'orderId') = (v_payload->>'orderId')
-        and abs(coalesce((x.payload->>'amount')::numeric, 0) - coalesce((v_payload->>'amount')::numeric, 0)) < 0.005
-        and coalesce(x.payload->>'method','') = coalesce(v_payload->>'method','')
-        and abs(extract(epoch from (coalesce(nullif(x.payload->>'paidAt','')::timestamptz, now()) - v_upd))) < 600
-      limit 1;
-      if v_dup is not null then
-        v_conflicts := v_conflicts || jsonb_build_object('type','duplicate_payment','paymentId',v_eid,'existing',v_dup);
-        continue;
+      ) y where (y.payload->>'orderId') = (v_payload->>'orderId');
+      select coalesce((o.payload->>'total')::numeric, 0) into v_order_total from (
+        select distinct on (entity_id) entity_id, payload from changes
+        where restaurant_id = p_restaurant_id and entity = 'orders'
+        order by entity_id, seq desc
+      ) o where o.entity_id = (v_payload->>'orderId');
+
+      if coalesce(v_paid, 0) + coalesce((v_payload->>'amount')::numeric, 0) > coalesce(v_order_total, 0) + 0.5 then
+        select x.payload->>'id' into v_dup from (
+          select distinct on (entity_id) entity_id, payload from changes
+          where restaurant_id = p_restaurant_id and entity = 'payments'
+          order by entity_id, seq desc
+        ) x
+        where (x.payload->>'orderId') = (v_payload->>'orderId')
+          and abs(coalesce((x.payload->>'amount')::numeric, 0) - coalesce((v_payload->>'amount')::numeric, 0)) < 0.005
+          and coalesce(x.payload->>'method','') = coalesce(v_payload->>'method','')
+          and abs(extract(epoch from (coalesce(nullif(x.payload->>'paidAt','')::timestamptz, now()) - v_upd))) < 600
+        limit 1;
+        if v_dup is not null then
+          v_conflicts := v_conflicts || jsonb_build_object('type','duplicate_payment','paymentId',v_eid,'existing',v_dup);
+          continue;
+        end if;
       end if;
     end if;
 
