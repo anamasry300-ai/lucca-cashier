@@ -86,7 +86,7 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   c jsonb; v_applied int := 0; v_conflicts jsonb := '[]'::jsonb; v_dupes int := 0;
   v_entity text; v_eid text; v_payload jsonb; v_op text; v_upd timestamptz;
-  v_keep text; v_seq bigint;
+  v_keep text; v_seq bigint; v_dup text; v_skewed int := 0;
   v_cur jsonb; v_cur_upd timestamptz;
 begin
   for c in select * from jsonb_array_elements(coalesce(p_changes, '[]'::jsonb)) loop
@@ -95,6 +95,16 @@ begin
     v_payload := coalesce(c->'payload', '{}'::jsonb);
     v_op := coalesce(c->>'op', 'put');
     v_upd := coalesce(nullif(c->>'updatedAt','')::timestamptz, now());
+    -- a device whose clock runs ahead must not win every conflict forever:
+    -- anything from the future is pulled back to server time and reported
+    if v_upd > now() + interval '5 minutes' then
+      v_upd := now();
+      v_skewed := v_skewed + 1;
+      -- the payload has to carry the same time, otherwise the stored row keeps a
+      -- future timestamp and every later honest edit loses to it
+      v_payload := jsonb_set(v_payload, '{updatedAt}', to_jsonb(v_upd));
+      if v_payload ? 'at' then v_payload := jsonb_set(v_payload, '{at}', to_jsonb(v_upd)); end if;
+    end if;
 
     -- current state of this row = the highest seq for it
     select x.payload into v_cur from (
@@ -150,6 +160,25 @@ begin
       end if;
     end if;
 
+    -- the same money recorded twice from two devices offline: same order, same
+    -- amount, same method, minutes apart. Two ids, one payment in reality.
+    if v_entity = 'payments' then
+      select x.payload->>'id' into v_dup from (
+        select distinct on (entity_id) entity_id, payload from changes
+        where restaurant_id = p_restaurant_id and entity = 'payments'
+        order by entity_id, seq desc
+      ) x
+      where (x.payload->>'orderId') = (v_payload->>'orderId')
+        and abs(coalesce((x.payload->>'amount')::numeric, 0) - coalesce((v_payload->>'amount')::numeric, 0)) < 0.005
+        and coalesce(x.payload->>'method','') = coalesce(v_payload->>'method','')
+        and abs(extract(epoch from (coalesce(nullif(x.payload->>'paidAt','')::timestamptz, now()) - v_upd))) < 600
+      limit 1;
+      if v_dup is not null then
+        v_conflicts := v_conflicts || jsonb_build_object('type','duplicate_payment','paymentId',v_eid,'existing',v_dup);
+        continue;
+      end if;
+    end if;
+
     if v_entity = 'payments' then
       insert into changes(restaurant_id, entity, entity_id, payload, device_id, updated_at, op)
       values (p_restaurant_id, v_entity, v_eid, v_payload, p_device_id, v_upd, v_op)
@@ -162,7 +191,8 @@ begin
   end loop;
 
   select coalesce(max(seq), 0) into v_seq from changes where restaurant_id = p_restaurant_id;
-  return jsonb_build_object('applied', v_applied, 'duplicates', v_dupes, 'conflicts', v_conflicts, 'seq', v_seq);
+  return jsonb_build_object('applied', v_applied, 'duplicates', v_dupes, 'skewed', v_skewed,
+                            'conflicts', v_conflicts, 'seq', v_seq);
 end $$;
 
 -- ---------- pull: rows after a seq, plus the current head seq ----------

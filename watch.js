@@ -120,6 +120,29 @@
             }) ? 1 : 0;
         }
 
+        // ٤ب) حركات رفضها السجل (تعارض مزامنة) أو ساعة الجهاز مش مظبوطة
+        try {
+            const conf = (await Repo.getSetting('syncConflicts', [])) || [];
+            const fresh = conf.filter((c) => !c.seen);
+            if (fresh.length) {
+                const kinds = {};
+                fresh.forEach((c) => { kinds[c.type] = (kinds[c.type] || 0) + 1; });
+                const skew = kinds.clock_skew || 0;
+                const other = fresh.length - skew;
+                const title = skew && !other ? 'ساعة الجهاز مش مظبوطة'
+                    : 'فيه ' + num(fresh.length) + ' حركة اترفضت في المزامنة';
+                const body = skew && !other
+                    ? 'السجل رفض ' + num(skew) + ' حركة لأن وقتها في المستقبل. اضبط ساعة الجهاز.'
+                    : (skew ? 'منها ' + num(skew) + ' بسبب ساعة الجهاز. ' : '') + 'افتح الإعدادات وشوف التفاصيل قبل ما تعتمد على الأرقام.';
+                added += await add({
+                    key: 'sync_conflict:' + fresh[0].at, rule: 'sync_conflict', severity: 'high',
+                    title: title, body: body, action: { screen: 'settings' }
+                }) ? 1 : 0;
+                conf.forEach((c) => { if (!c.seen) c.seen = true; });
+                try { await Repo.setSetting('syncConflicts', conf); } catch (e) { /* مش حرج */ }
+            }
+        } catch (e) { /* الحارس ميفشلش عشان المزامنة */ }
+
         // ٥) جهاز مش واصل آخر المبيعات
         try {
             const st = global.LuccaSync && global.LuccaSync.status ? await global.LuccaSync.status() : null;

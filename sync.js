@@ -121,6 +121,25 @@
     }
 
     // ---------- المزامنة ----------
+
+    /**
+     * كل رفض من السجل بيتسجل محلياً — النوع والحركة والوقت — عشان يظهر في تنبيهات
+     * باتمان بدل ما يضيع. ساعة الجهاز المتقدمة بتتسجل كمان.
+     */
+    async function recordConflicts(conflicts, skewed) {
+        try {
+            const prev = (await Repo.getSetting('syncConflicts', [])) || [];
+            const now = new Date().toISOString();
+            const fresh = conflicts.map((c) => ({
+                at: now, type: c.type || 'unknown', entity: c.entity || null,
+                entityId: c.entityId || c.orderId || c.paymentId || null, detail: c, seen: false
+            }));
+            if (skewed > 0) fresh.push({ at: now, type: 'clock_skew', entity: null, entityId: null, detail: { rows: skewed }, seen: false });
+            if (!fresh.length) return;
+            await Repo.setSetting('syncConflicts', fresh.concat(prev).slice(0, 50));
+        } catch (e) { /* مش حرج */ }
+    }
+
     async function pushOnce() {
         const c = await cfg();
         if (!c) return { pushed: 0 };
@@ -128,8 +147,13 @@
         if (!rows.length) return { pushed: 0 };
         const changes = rows.map((r) => ({ entity: r.entity, entityId: r.entityId, payload: r.payload, updatedAt: r.at, op: r.op }));
         const res = await call('/push', { changes: changes });
+        const conflicts = res.conflicts || [];
+        // الرفض مايعديش في السكات: لو السجل رفض حركة، بتتسجل وتظهر لباتمان
+        if (conflicts.length || Number(res.skewed) > 0) {
+            await recordConflicts(conflicts, Number(res.skewed) || 0);
+        }
         await Repo.markSynced(rows.map((r) => r.id));
-        return { pushed: rows.length, conflicts: res.conflicts || [] };
+        return { pushed: rows.length, conflicts: conflicts };
     }
 
     async function pullOnce(opts) {
