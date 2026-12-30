@@ -224,6 +224,7 @@
             const firstPull = !c.firstPullDone;
             const q = await pullOnce(firstPull ? { noOverwrite: true } : null);
             if (firstPull) {
+                try { if (Repo.purgeSeedRows) await Repo.purgeSeedRows(); } catch (e) { /* مش حرج */ }
                 const cc = await cfg();
                 cc.firstPullDone = true;
                 await saveCfg(cc);
@@ -342,6 +343,9 @@
         const c = await cfg();
         c.pullEnabled = true;          // اتجاهين أوتوماتيك من أول لحظة
         c.firstPullDone = false;       // أول نزول = إضافة بس (حماية لبيانات الجهاز)
+        // جهاز دخل على محل شغال: اللي عنده منيو افتراضي مش بيانات المحل،
+        // فمش بيرفع حاجة. الرفع بيفضل للحاجات اللي بتتعمل عليه بعد كده.
+        c.migrated = true;
         c.connectedAt = new Date().toISOString();
         await saveCfg(c);
         return data;

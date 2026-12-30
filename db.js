@@ -217,7 +217,8 @@
                         origins: item.origins || [],
                         badge: item.badge || null,
                         sort: ii,
-                        active: true
+                        active: true,
+                        seed: true          // منيوهات البداية — مش بيانات المحل
                     });
                 });
             });
@@ -1574,12 +1575,38 @@
             await run([name, 'outbox'], 'readwrite', (s) => {
                 rows.forEach((r) => {
                     if (!r || !r.id) return;
+                    // صفوف المنيو الافتراضية مش بيانات المحل: جهاز جديد بيدخل على محل شغال
+                    // مايصحّش يرفعها، وإلا بيمسح أسعار وأصناف أحمد الحقيقية.
+                    if (r.seed === true) return;
                     s.outbox.put({ id: uid('ob'), entity: name, entityId: r.id, op: 'upsert', payload: r, at: r.updatedAt || r.openedAt || new Date().toISOString(), synced: 0 });
                     count += 1;
                 });
             });
         }
         return count;
+    }
+
+    /**
+     * بعد أول نزول على جهاز دخل على محل شغال: أي صف لسه عليه علامة seed
+     * معناه إن المحل مش عنده حاجة بالـid ده — فبيتشال من الجهاز، عشان الشاشات
+     * ما تبقاش فيها منيو افتراضي مخلوط مع منيو المحل الحقيقي.
+     */
+    async function purgeSeedRows() {
+        const stores = ['products', 'categories', 'tables'];
+        let removed = 0;
+        for (const name of stores) {
+            removed += await run([name, 'outbox'], 'readwrite', async (s) => {
+                const rows = await reqToPromise(s[name].getAll());
+                const stale = rows.filter((r) => r && r.seed === true);
+                stale.forEach((r) => s[name].delete(r.id));
+                const pending = await reqToPromise(s.outbox.getAll());
+                pending.forEach((row) => {
+                    if (row.entity === name && stale.some((x) => x.id === row.entityId)) s.outbox.delete(row.id);
+                });
+                return stale.length;
+            });
+        }
+        return removed;
     }
 
     // ---------- طابور التسجيلات الصوتية (مفيش تسجيل بيضيع) ----------
@@ -2061,6 +2088,7 @@
         applyRemote,
         repairPaymentOrdersOnce,
         enqueueAllForMigration,
+        purgeSeedRows,
         queueVoice,
         listVoiceQueue,
         deleteVoice,
