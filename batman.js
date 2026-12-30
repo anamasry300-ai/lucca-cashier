@@ -543,7 +543,37 @@
         return { headline: 'راجع الطلب قبل التنفيذ — مش هعمل حاجة غير لما تأكد.', numbers: [], detail: '', order: draft };
     }
 
+    /**
+     * جهاز مش مربوط بالسجل: مينفعش نقول "مفيش مبيعات" — ده مش صفر، ده جهاز مش شايف حاجة.
+     * بيرجع رد جاهز لو الجهاز مش مربوط أو لسه بينزّل أول مرة، أو null لو تمام.
+     */
+    async function notConnectedYet() {
+        try {
+            const st = (window.LuccaSync && typeof window.LuccaSync.status === 'function') ? await window.LuccaSync.status() : null;
+            if (!st) return null;
+            if (!st.connected) {
+                return {
+                    headline: 'الجهاز ده مش مربوط بالسجل — مش شايف مبيعات.',
+                    numbers: [],
+                    detail: 'أنا بقرأ من بيانات الجهاز ده بس، ومفيش عليه حاجة. من «الإعدادات» → «ربط بالسحابة» اكتب يوزر وباسورد المدير، وبعدها بينزّل كل السجل لوحده.',
+                    notConnected: true
+                };
+            }
+            if (st.firstPullDone === false) {
+                return {
+                    headline: 'لسه بننزّل بيانات السجل على الجهاز ده.',
+                    numbers: [],
+                    detail: 'استنى نص دقيقة وجرب السؤال تاني — أول نزول بياخد لحظة.',
+                    notConnected: true
+                };
+            }
+            return null;
+        } catch (e) { return null; }
+    }
+
     async function answerQueryAI(ai, text) {
+        const guard = await notConnectedYet();
+        if (guard) return guard;
         const p = periodFromAI(ai.period);
         if (ai.query === 'sales') return answerSales(text, p);
         if (ai.query === 'payment_mix') return answerPaymentMix(text, p);
@@ -726,6 +756,10 @@
         // ٢) المطابقة بالكلمات — احتياطي أوفلاين أو لو الـAI مش متاح
         const intent = route(question);
         try {
+            if (intent === 'sales' || intent === 'paymentMix' || intent === 'topProducts' || intent === 'avgTicket' || intent === 'weakMargins' || intent === 'lowStock') {
+                const guard = await notConnectedYet();
+                if (guard) return guard;
+            }
             if (intent === 'sales') return await answerSales(question);
             if (intent === 'paymentMix') return await answerPaymentMix(question);
             if (intent === 'topProducts') return await answerTopProducts(question);

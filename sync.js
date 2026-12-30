@@ -1,5 +1,5 @@
 /**
- * لوكا كاشير — المزامنة السحابية (Cloudflare Worker + D1)
+ * لوكا كاشير — المزامنة السحابية (Vercel + Supabase)
  * ---------------------------------------------------------------
  * - الجهاز بيفضل شغال أوفلاين عادي. المزامنة بتحصل في الخلفية لما النت يرجع.
  * - كل كتابة بتتسجل في outbox محلي، والمزامنة بترفعها وتفضّيها.
@@ -11,7 +11,7 @@
 
     const Repo = global.LuccaDB;
     const S = global.LuccaServices;
-    const BASE = 'https://lucca-sync.lucca-academy.workers.dev';
+    const BASE = 'https://lucca-cashier.vercel.app/api';
     const CFG_KEY = 'syncConfig';
     let timer = null;
     let busy = false;
@@ -75,7 +75,8 @@
             deviceSecret: data.deviceSecret,
             lastSeq: 0,
             lastSyncAt: null,
-            migrated: false
+            migrated: false,
+            syncBase: BASE
         });
         return data;
     }
@@ -104,7 +105,8 @@
             deviceSecret: data.deviceSecret,
             lastSeq: 0,
             lastSyncAt: null,
-            migrated: false
+            migrated: false,
+            syncBase: BASE
         });
         return data;
     }
@@ -190,8 +192,17 @@
 
     async function syncNow(reason) {
         if (busy) return { skipped: true };
-        const c = await cfg();
+        let c = await cfg();
         if (!c || !navigator.onLine) return { offline: true };
+        // اتنقلنا لسيرفر تاني؟ نبدأ من أول السجل تاني، وأول نزول إضافة بس.
+        // الأرقام (seq) مش متطابقة بين السيرفرين، فمن غير ده الجهاز ممكن يفوّت صفوف.
+        if (c.syncBase !== BASE) {
+            c.syncBase = BASE;
+            c.lastSeq = 0;
+            c.firstPullDone = false;
+            await saveCfg(c);
+            c = await cfg();
+        }
         busy = true;
         try {
             await migrateOnce();
