@@ -4,29 +4,30 @@
    - الملفات الثابتة: كاش الأول.
    - مفيش أي كتابة بيانات هنا — البيانات في IndexedDB ومش بتتأثر بتحديث الملفات.
 */
-const VERSION = 'lucca-cashier-v2.21.1';
+const VERSION = 'lucca-cashier-v2.23.2';
 const SHELL = [
   './',
   'index.html',
-  'app.css?v=2.21.1',
+  'app.css?v=2.23.2',
   'fonts/ibm-plex-sans-arabic-arabic-400-normal.woff2',
   'fonts/ibm-plex-sans-arabic-latin-400-normal.woff2',
   'fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2',
   'fonts/ibm-plex-sans-arabic-latin-600-normal.woff2',
   'fonts/ibm-plex-sans-arabic-arabic-700-normal.woff2',
   'fonts/ibm-plex-sans-arabic-latin-700-normal.woff2',
-  'app.js?v=2.21.1',
-  'format.js?v=2.21.1',
-  'receipt.js?v=2.21.1',
-  'vendor/qrcode.js?v=2.21.1',
-  'db.js?v=2.21.1',
-  'auth.js?v=2.21.1',
-  'services.js?v=2.21.1',
-  'menu.js?v=2.21.1',
-  'printer.js?v=2.21.1',
-  'stock.js?v=2.21.1',
-  'batman.js?v=2.21.1',
-  'sync.js?v=2.21.1',
+  'app.js?v=2.23.2',
+  'format.js?v=2.23.2',
+  'receipt.js?v=2.23.2',
+  'vendor/qrcode.js?v=2.23.2',
+  'db.js?v=2.23.2',
+  'auth.js?v=2.23.2',
+  'services.js?v=2.23.2',
+  'menu.js?v=2.23.2',
+  'printer.js?v=2.23.2',
+  'stock.js?v=2.23.2',
+  'watch.js?v=2.23.2',
+  'batman.js?v=2.23.2',
+  'sync.js?v=2.23.2',
   'manifest.webmanifest',
   'icon-192.png',
   'icon-512.png'
@@ -69,4 +70,33 @@ self.addEventListener('fetch', (event) => {
       return res;
     }).catch(() => cached))
   );
+});
+
+// تنبيهات باتمان وهو مغلق: بتوصل من الحارس اللي على السيرفر
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) { data = { title: 'باتمان', body: event.data ? event.data.text() : '' }; }
+  const title = data.title || 'باتمان';
+  const body = data.body || '';
+  event.waitUntil(self.registration.showNotification(title, {
+    body: body,
+    icon: 'icon-192.png',
+    badge: 'icon-192.png',
+    tag: data.rule || 'batman',
+    data: { id: data.id || null, action: data.action || null, url: './' }
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const all = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of all) {
+      if ('focus' in c) {
+        c.postMessage({ type: 'batman-notification', id: (event.notification.data || {}).id || null });
+        return c.focus();
+      }
+    }
+    return clients.openWindow('./');
+  })());
 });

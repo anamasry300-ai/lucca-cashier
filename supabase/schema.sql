@@ -195,6 +195,39 @@ begin
   return jsonb_build_object('ok', true, 'used', v_used + 1);
 end $$;
 
+
+-- ---------- Batman: notifications and push subscriptions ----------
+create table if not exists notifications (
+  id text primary key,
+  restaurant_id text not null,
+  rule text not null,
+  severity text default 'info',
+  title text not null,
+  body text,
+  action jsonb,
+  dedupe_key text,
+  created_at timestamptz default now(),
+  read_at timestamptz
+);
+create index if not exists notifications_rest on notifications (restaurant_id, created_at desc);
+create unique index if not exists notifications_dedupe on notifications (restaurant_id, dedupe_key);
+
+create table if not exists push_subs (
+  id text primary key,
+  restaurant_id text not null,
+  device_id text,
+  endpoint text not null unique,
+  p256dh text not null,
+  auth text not null,
+  created_at timestamptz default now(),
+  last_ok timestamptz,
+  last_error text
+);
+create index if not exists push_subs_rest on push_subs (restaurant_id);
+
+alter table notifications enable row level security;
+alter table push_subs enable row level security;
+
 -- functions are for the API only
 revoke all on function setup_restaurant(text,text,text,text,text,text,text,text,text,text,text) from public, anon, authenticated;
 revoke all on function join_device(text,text,text,text) from public, anon, authenticated;

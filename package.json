@@ -1,6 +1,6 @@
 {
   "name": "lucca-cashier",
-  "version": "2.21.1",
+  "version": "2.23.2",
   "private": true,
   "description": "لوكا كاشير — Vercel + Supabase"
 }

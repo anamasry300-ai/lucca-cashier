@@ -177,6 +177,10 @@
     }
 
     /** باتمان: فهم جملة بالعامية عبر الـWorker (الموديل اللغوي). مفيش أي مفتاح هنا. */
+    async function notifications() { return call('/batman?op=notifications'); }
+    async function markNotificationRead(id) { return call('/batman?op=read', { id: id }); }
+    async function subscribePush(subscription) { return call('/batman?op=subscribe', { subscription: subscription }); }
+
     async function ai(text, examples, context) {
         const body = { text: String(text || '').slice(0, 600), examples: Array.isArray(examples) ? examples.slice(0, 5) : [] };
         if (context && typeof context === 'object') {
@@ -383,7 +387,7 @@
     async function users() { return call('/users'); }
 
     global.LuccaSync = {
-        setup, join, login, setManagerCredentials, syncNow, restoreAll, ai, start, stop, devices, revoke, users,
+        setup, join, login, setManagerCredentials, syncNow, restoreAll, ai, notifications, markNotificationRead, subscribePush, start, stop, devices, revoke, users,
         connect, uploadAll, enablePull, status, conflictLog,
         config: cfg, updatePill,
         _sign: hmac,   // للاختبارات: نفس دالة التوقيع المستخدمة في كل طلب

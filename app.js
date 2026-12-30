@@ -10,7 +10,7 @@
     const A = window.LuccaAuth;      // الدخول والصلاحيات
     const CURRENCY = 'ج.م';
     // نسخة البرنامج — لازم تتطابق مع VERSION في sw.js ومع ?v= في index.html
-    const APP_VERSION = '2.21.1';
+    const APP_VERSION = '2.23.2';
 
     const state = {
         tables: [],
@@ -1893,6 +1893,7 @@
             // نسخة تلقائية مرة كل يوم عمل (لو لسه مفيش نسخة النهاردة)
             try { await S.backup.autoSnapshot(); } catch (e) { /* مش حرج */ }
             if (window.LuccaSync) window.LuccaSync.start();
+            startWatchdog();
             // نسخة أمان لو الداتابيز اتحدّثت من إصدار قديم + إفراغ طابور الصوت
             try {
                 const from = DB.upgradeFrom ? DB.upgradeFrom() : 0;
@@ -2202,6 +2203,9 @@
     });
 
     window.LuccaApp = {
+        renderNotifications: () => renderNotifications(),
+        openBatman: () => openBatmanDrawer(),
+        watch: () => window.LuccaWatch,
         async onSyncApplied() {
             if (!A.currentUser() || !$('#authScreen').hidden) return;
             if (state.order && $('#screen-order').classList.contains('active')) {
@@ -2487,7 +2491,63 @@
         });
     }
 
+    // ================= حارس باتمان: تنبيهات من غير ما تسأل =================
+    let watchTimer = null;
+    async function startWatchdog() {
+        if (!window.LuccaWatch) return;
+        try { await window.LuccaWatch.init(); } catch (e) { /* الحارس ميفشلش التشغيل */ }
+        if (watchTimer) clearInterval(watchTimer);
+        watchTimer = setInterval(() => { window.LuccaWatch.run(); }, 15 * 60 * 1000);
+    }
+
+    function renderNotifications() {
+        const box = $('#batmanNotifs');
+        if (!box || !window.LuccaWatch) return;
+        const rows = window.LuccaWatch.list();
+        box.innerHTML = '';
+        if (!rows.length) { box.hidden = true; return; }
+        box.hidden = false;
+        const head = document.createElement('div');
+        head.className = 'bm-notifs-head';
+        head.textContent = 'تنبيهات باتمان';
+        box.appendChild(head);
+        rows.slice(0, 12).forEach((n) => {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'bm-notif sev-' + (n.severity || 'info') + (n.read ? ' is-read' : '');
+            const t = document.createElement('div');
+            t.className = 'bm-notif-title';
+            t.textContent = n.title;
+            const b = document.createElement('div');
+            b.className = 'bm-notif-body';
+            b.textContent = n.body || '';
+            const when = document.createElement('div');
+            when.className = 'bm-notif-time';
+            when.textContent = new Date(n.at).toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+            row.appendChild(t);
+            if (n.body) row.appendChild(b);
+            row.appendChild(when);
+            row.onclick = async () => {
+                await window.LuccaWatch.markRead(n.id);
+                renderNotifications();
+                const SCREENS = { tables: 'screen-tables', inventory: 'screen-stock', stock: 'screen-stock', reports: 'screen-report', report: 'screen-report', settings: 'screen-settings', menu: 'screen-menu', users: 'screen-users' };
+                const target = n.action && SCREENS[n.action.screen];
+                if (target) { try { showScreen(target); closeBatmanDrawer(); } catch (e) { /* الشاشة مش متاحة */ } }
+            };
+            box.appendChild(row);
+        });
+        if (rows.some((n) => !n.read)) {
+            const mark = document.createElement('button');
+            mark.type = 'button';
+            mark.className = 'bm-notifs-clear';
+            mark.textContent = 'علّم الكل مقروء';
+            mark.onclick = async () => { await window.LuccaWatch.markAllRead(); renderNotifications(); };
+            box.appendChild(mark);
+        }
+    }
+
     function openBatmanDrawer() {
+        renderNotifications();
         bmRestore();
         renderBatmanChips();
         $('#batmanDrawer').hidden = false;

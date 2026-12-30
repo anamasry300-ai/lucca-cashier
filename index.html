@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=2.21.1">
+<link rel="stylesheet" href="app.css?v=2.23.2">
 </head>
 <body>
 
@@ -209,13 +209,14 @@
 </div>
 
 <!-- ============ باتمان ============ -->
-<button id="batmanFab" class="bm-fab" type="button" title="باتمان (Alt+B)">🦇</button>
+<button id="batmanFab" class="bm-fab" type="button" title="باتمان (Alt+B)">🦇<span id="batmanBadge" class="bm-badge" hidden>0</span></button>
 
 <aside id="batmanDrawer" class="bm-drawer" hidden aria-label="باتمان">
     <header class="bm-drawer-head">
         <span class="bm-title">🦇 باتمان</span>
         <button class="bm-close" id="batmanClose" type="button" aria-label="إغلاق">✕</button>
     </header>
+    <div id="batmanNotifs" class="bm-notifs" hidden></div>
     <div id="batmanLog" class="batman-log">
         <div class="bm-msg bm-bot">
             <div class="bm-head">أهلاً 👋 اسألني عن مبيعاتك، أو قولي "طاولة ٥ عايز ٢ كرك و١ V60".</div>
@@ -635,17 +636,19 @@
 <div id="toast" class="toast" hidden></div>
 <div id="luccaPrintStage" class="lucca-print-stage" aria-hidden="true"></div>
 
-<script src="format.js?v=2.21.1"></script>
-<script src="menu.js?v=2.21.1"></script>
-<script src="db.js?v=2.21.1"></script>
-<script src="auth.js?v=2.21.1"></script>
-<script src="services.js?v=2.21.1"></script>
-<script src="printer.js?v=2.21.1"></script>
-<script src="stock.js?v=2.21.1"></script>
-<script src="batman.js?v=2.21.1"></script>
-<script src="sync.js?v=2.21.1"></script>
-<script src="vendor/qrcode.js?v=2.21.1"></script>
-<script src="receipt.js?v=2.21.1"></script>
-<script src="app.js?v=2.21.1"></script>
+<script src="format.js?v=2.23.2"></script>
+<script src="menu.js?v=2.23.2"></script>
+<script src="db.js?v=2.23.2"></script>
+<script src="auth.js?v=2.23.2"></script>
+<script src="services.js?v=2.23.2"></script>
+<script src="printer.js?v=2.23.2"></script>
+<script src="stock.js?v=2.23.2"></script>
+<script>window.LUCCA_VAPID_PUBLIC = "BJX5HKIwob4eMzDYJ6eQo3x8JIJjnJqUlYXwbTb1w2ejg0YTb6KiyjqYEKFleZS_4NkIzlxrohTMXe0627FOuaA";</script>
+<script src="watch.js?v=2.23.2"></script>
+<script src="batman.js?v=2.23.2"></script>
+<script src="sync.js?v=2.23.2"></script>
+<script src="vendor/qrcode.js?v=2.23.2"></script>
+<script src="receipt.js?v=2.23.2"></script>
+<script src="app.js?v=2.23.2"></script>
 </body>
 </html>
